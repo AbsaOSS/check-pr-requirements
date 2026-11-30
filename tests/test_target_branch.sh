@@ -101,4 +101,12 @@ stacked_pr \
 INPUT_TARGET_BRANCH="feature/layer-1" GITHUB_REPOSITORY="org/repo" INPUT_STUB_STACKS_RESPONSE="$STACK_WITH_LAYER_BELOW" \
     assert_fail "missing PR number is rejected" "$CHECK"
 
+# ── Configuration errors ─────────────────────────────────────────────────────
+
+INPUT_TARGET_BRANCH="main" INPUT_ALLOWED_TARGET_BRANCHES="main" INPUT_ALLOW_STACKED_PRS="maybe" \
+    assert_config_error "invalid allow-stacked-prs with an allowed target" "$CHECK"
+
+INPUT_TARGET_BRANCH="develop" INPUT_ALLOWED_TARGET_BRANCHES="main" INPUT_ALLOW_STACKED_PRS="maybe" \
+    assert_config_error "invalid allow-stacked-prs with a disallowed target" "$CHECK"
+
 print_results "target_branch" || exit 1

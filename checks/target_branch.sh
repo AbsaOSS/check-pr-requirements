@@ -23,6 +23,11 @@ TARGET="${INPUT_TARGET_BRANCH:-}"
 require_pr_data "$TARGET" "target-branch"
 ALLOWED="$(resolve_allowed_target_branches)"
 
+ALLOW_STACKED_PRS=false
+if is_true "${INPUT_ALLOW_STACKED_PRS:-$DEFAULT_ALLOW_STACKED_PRS}" "allow-stacked-prs"; then
+    ALLOW_STACKED_PRS=true
+fi
+
 # A PR is stacked when GitHub lists it in a stack where another open PR has
 # the target branch as its head. Any lookup problem counts as "not stacked".
 targets_branch_below_in_stack() {
@@ -48,8 +53,7 @@ for branch in ${SPLIT_RESULT[@]+"${SPLIT_RESULT[@]}"}; do
     fi
 done
 
-if is_true "${INPUT_ALLOW_STACKED_PRS:-$DEFAULT_ALLOW_STACKED_PRS}" "allow-stacked-prs" \
-    && targets_branch_below_in_stack; then
+if [[ "$ALLOW_STACKED_PRS" == true ]] && targets_branch_below_in_stack; then
     echo "pass"
     exit 0
 fi
