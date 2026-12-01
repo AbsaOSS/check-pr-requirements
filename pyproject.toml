@@ -1,0 +1,90 @@
+[project]
+name = "check-pr-requirements"
+version = "1.0.0"
+description = "GitHub Action that validates pull request properties against configurable requirements"
+readme = "README.md"
+requires-python = ">=3.14"
+license = "Apache-2.0"
+authors = [{ name = "ABSA Group Limited" }]
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "pytest-mock>=3.17.0",
+    "pyyaml>=6.0.4",
+    "ruff>=0.17.6",
+    "types-pyyaml>=6.0.12.20261122",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 120
+target-version = "py314"
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # import order
+    "N",   # naming
+    "D",   # docstrings
+    "UP",  # modern syntax
+    "B",   # likely bugs
+    "BLE", # blind except
+    "C4",  # comprehensions
+    "SIM", # simplifications
+    "PL",  # pylint rules
+    "RUF", # ruff rules
+    "S",   # security (flake8-bandit)
+    "C90", # cyclomatic complexity (mccabe)
+]
+ignore = [
+    # Tests are written as `assert expected == actual`, which SIM300 would reverse.
+    "SIM300",
+    # Flags every subprocess call; the only one runs gh by absolute path, with an argument list and no shell.
+    "S603",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Test methods are named for the behavior they check instead of carrying docstrings; modules, classes
+# and helpers still need one. Tests assert with `assert` and compare against literal values.
+"tests/**" = ["D102", "PLR2004", "S101"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.pylint]
+max-args = 10
+max-bool-expr = 5
+max-branches = 12
+max-locals = 15
+max-returns = 6
+max-statements = 50
+
+[tool.mypy]
+python_version = "3.14"
+mypy_path = "src,tests"
+check_untyped_defs = true
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "tests"]
+testpaths = ["tests"]
+addopts = ["--import-mode=importlib", "--strict-markers"]
+markers = ["unit: fast tests without I/O beyond temporary files"]
+
+[tool.coverage.run]
+source = ["src"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true

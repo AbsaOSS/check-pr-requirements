@@ -1,6 +1,6 @@
 name: "Check PR Requirements"
 description: "Validates pull request properties against configurable requirements"
-author: "Oto Macenauer"
+author: "ABSA Group Limited"
 
 branding:
   icon: "check-circle"
@@ -200,7 +200,7 @@ inputs:
 outputs:
   result:
     description: "Overall result: pass or fail"
-    value: ${{ steps.evaluate.outputs.result }}
+    value: ${{ steps.checks.outputs.result }}
   pass-count:
     description: "Number of checks that passed"
     value: ${{ steps.checks.outputs.pass-count }}
@@ -229,18 +229,32 @@ outputs:
 runs:
   using: "composite"
   steps:
+    - name: Set up uv
+      uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      with:
+        # Explicit, so a uv version declared in the consumer's checkout cannot select it
+        version: "0.13.1"
+        enable-cache: "false"
+        add-problem-matchers: "false"
+
+    # Both Python steps keep the consumer's checkout out of reach. They run from the action's own
+    # directory; uv reads no project, config or .env file and only uses a Python it installed itself
+    # (never a .venv, VIRTUAL_ENV or CONDA_PREFIX interpreter, which env -u removes rather than empties);
+    # python -P leaves the working directory off sys.path.
     - name: Detect bypass
       id: bypass
       if: inputs.check-release-notes == 'true'
       shell: bash
+      working-directory: ${{ github.action_path }}
       env:
+        PYTHONPATH: ${{ github.action_path }}/src
         INPUT_PR_AUTHOR: ${{ inputs.pr-author }}
         INPUT_SKIP_ACTORS: ${{ inputs.skip-actors }}
         INPUT_SKIP_LABELS: ${{ inputs.skip-labels }}
         INPUT_LABELS: ${{ inputs.labels }}
-      run: bash "${{ github.action_path }}/check.sh" --detect-bypass
+      run: env -u VIRTUAL_ENV -u CONDA_PREFIX uv run --no-project --no-config --no-env-file --managed-python --python 3.14 python -P -m check_pr_requirements detect-bypass
 
-    # Runs before check.sh, which reports its outcome in the shared summary
+    # Runs before the checks, which report its outcome in the shared summary
     - name: Check release notes
       id: release-notes
       if: inputs.check-release-notes == 'true' && steps.bypass.outputs.bypassed != 'true'
@@ -255,11 +269,13 @@ runs:
         skip-labels: ${{ inputs.release-notes-skip-labels }}
         skip-placeholders: ${{ inputs.release-notes-skip-placeholders }}
 
+    # Also updates the failure comment, including on bypassed runs so a stale one is removed
     - name: Run PR checks
       id: checks
-      continue-on-error: true
       shell: bash
+      working-directory: ${{ github.action_path }}
       env:
+        PYTHONPATH: ${{ github.action_path }}/src
         INPUT_PR_TITLE: ${{ inputs.pr-title }}
         INPUT_PR_BODY: ${{ inputs.pr-body }}
         INPUT_PR_BRANCH: ${{ inputs.pr-branch }}
@@ -307,28 +323,4 @@ runs:
         INPUT_RELEASE_NOTES_TAG: ${{ inputs.release-notes-tag }}
         INPUT_RELEASE_NOTES_SKIP_LABELS: ${{ inputs.release-notes-skip-labels }}
         INPUT_RELEASE_NOTES_OUTCOME: ${{ steps.release-notes.outcome }}
-      run: bash "$GITHUB_ACTION_PATH/check.sh"
-
-    - name: Update PR comment
-      # Also runs on bypassed runs (result=pass) so a stale failure comment is removed
-      if: steps.checks.outputs.comment-on-failure == 'true'
-      continue-on-error: true
-      shell: bash
-      env:
-        GH_TOKEN: ${{ inputs.github-token }}
-        INPUT_PR_NUMBER: ${{ inputs.pr-number }}
-        INPUT_RESULT: ${{ steps.checks.outputs.result }}
-        INPUT_SUMMARY: ${{ steps.checks.outputs.summary }}
-      run: bash "$GITHUB_ACTION_PATH/comment.sh"
-
-    - name: Evaluate results
-      id: evaluate
-      shell: bash
-      env:
-        CHECKS_OUTCOME: ${{ steps.checks.outcome }}
-      run: |
-        if [[ "$CHECKS_OUTCOME" == "failure" ]]; then
-          echo "result=fail" >> "$GITHUB_OUTPUT"
-          exit 1
-        fi
-        echo "result=pass" >> "$GITHUB_OUTPUT"
+      run: env -u VIRTUAL_ENV -u CONDA_PREFIX uv run --no-project --no-config --no-env-file --managed-python --python 3.14 python -P -m check_pr_requirements
