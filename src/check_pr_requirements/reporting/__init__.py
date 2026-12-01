@@ -13,4 +13,4 @@
 # limitations under the License.
 #
 
-"""Reporting of check results to the job summary, outputs, annotations and the log."""
+"""Pure renderers of the check results: Markdown summary, job log text and workflow commands."""

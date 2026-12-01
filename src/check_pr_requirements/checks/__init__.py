@@ -13,29 +13,4 @@
 # limitations under the License.
 #
 
-"""Registry of the PR checks; the order defines the summary row order and the failed-checks order."""
-
-from check_pr_requirements.checks import (
-    branch_name,
-    description,
-    issue_reference,
-    label,
-    pr_size,
-    release_notes,
-    target_branch,
-    title,
-)
-from check_pr_requirements.checks.base import Check
-
-REGISTRY: tuple[Check, ...] = (
-    title.CHECK,
-    description.CHECK,
-    issue_reference.CHECK,
-    branch_name.CHECK,
-    pr_size.CHECK,
-    label.CHECK,
-    target_branch.CHECK,
-    release_notes.CHECK,
-)
-
-KNOWN_CHECK_IDS: tuple[str, ...] = tuple(check.check_id for check in REGISTRY)
+"""The PR checks: the contract in `contract`, the order in `registry`, one module per check."""

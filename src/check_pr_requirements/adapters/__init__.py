@@ -13,4 +13,4 @@
 # limitations under the License.
 #
 
-"""GitHub API access through the gh CLI."""
+"""I/O boundaries: the gh CLI, the GitHub API calls made through it and the GitHub Actions runner."""

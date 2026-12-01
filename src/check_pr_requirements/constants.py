@@ -41,4 +41,4 @@ STACKS_API_VERSION = "2026-03-10"
 GH_TIMEOUT_SECONDS = 60
 
 OUTPUT_DELIMITER_PREFIX = "ghadelimiter_"
-STOP_COMMANDS_TOKEN_PREFIX = "check-pr-requirements-"
+STOP_COMMANDS_PREFIX = "check-pr-requirements-"

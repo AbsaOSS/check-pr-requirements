@@ -13,16 +13,20 @@
 # limitations under the License.
 #
 
-"""Test helpers: input factories, a GITHUB_OUTPUT parser and a main() runner."""
+"""Test helpers: check configuration from input names, a GITHUB_OUTPUT parser and a main() runner."""
 
 import re
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 
-from check_pr_requirements.inputs import CONTEXT_SPECS, INPUT_SPECS, ActionInputs
-from check_pr_requirements.main import main
+from check_pr_requirements.application import input_specs, main
+from check_pr_requirements.checks.contract import Check, CheckDefinition
+from check_pr_requirements.configuration import InputValues, split_items
+from check_pr_requirements.models import Facts, Failure, PullRequest
+from check_pr_requirements.reporting.summary import render_guidance
 
 ALL_CHECKS_DISABLED = {
     "check-title": "false",
@@ -36,18 +40,62 @@ ALL_CHECKS_DISABLED = {
 }
 
 
+def _by_name(values: Mapping[str, str] | None, named: Mapping[str, str]) -> dict[str, str]:
+    return {**(values or {}), **{name.replace("_", "-"): value for name, value in named.items()}}
+
+
+def configure(definition: CheckDefinition, values: Mapping[str, str] | None = None, /, **named: str) -> Check:
+    """Configure a check from inputs given by name; keyword names use underscores for dashes."""
+    return definition.configure(InputValues.from_names(definition.inputs, _by_name(values, named)))
+
+
+def reason(failure: Failure | None) -> str | None:
+    """The failure reason, or None for a pass."""
+    return None if failure is None else failure.reason
+
+
+_PULL_REQUEST_FIELDS = {
+    "pr-title": "title",
+    "pr-body": "body",
+    "pr-branch": "branch",
+    "pr-number": "number",
+    "target-branch": "target_branch",
+    "files-changed": "files_changed",
+    "additions": "additions",
+    "deletions": "deletions",
+    "pr-author": "author",
+}
+
+
+def inputs(values: Mapping[str, str] | None = None, /, **named: str) -> dict[str, str]:
+    """Collect input values by name; keyword names use underscores for dashes."""
+    return _by_name(values, named)
+
+
+def pull_request(values: Mapping[str, str]) -> PullRequest:
+    """The pull request described by the PR data among the inputs."""
+    fields = {field: values[name] for name, field in _PULL_REQUEST_FIELDS.items() if name in values}
+    return PullRequest(**fields, labels=split_items(values.get("labels", "")))
+
+
+def run_check(definition: CheckDefinition, values: Mapping[str, str], facts: Facts | None = None) -> str | None:
+    """Configure the check from the configuration inputs and evaluate it on the PR data among them."""
+    configuration = {name: value for name, value in values.items() if name not in _PULL_REQUEST_FIELDS}
+    check = configure(definition, configuration)
+    return reason(check.evaluate(pull_request(values), facts or Facts()))
+
+
+def guidance_lines(definition: CheckDefinition, values: Mapping[str, str]) -> list[str]:
+    """The rendered "How to fix" lines of the configured check."""
+    return render_guidance(definition.name, configure(definition, values).guidance())
+
+
 def env_var_for(name: str) -> str:
-    """Environment variable of a known input or context value."""
-    for spec in INPUT_SPECS + CONTEXT_SPECS:
+    """Environment variable of a value the action reads."""
+    for spec in input_specs():
         if spec.name == name:
             return spec.environment_variable
     raise KeyError(name)
-
-
-def make_inputs(values: dict[str, str] | None = None, **kwargs: str) -> ActionInputs:
-    """Inputs as the action would read them, from input names, e.g. make_inputs({"pr-title": "feat: x"})."""
-    merged = {**(values or {}), **{name.replace("_", "-"): value for name, value in kwargs.items()}}
-    return ActionInputs.from_environ({env_var_for(name): value for name, value in merged.items()})
 
 
 def parse_outputs(text: str) -> dict[str, str]:
@@ -71,6 +119,7 @@ class ActionRun:
     """Sets inputs as environment variables, runs main() and reads back the runner files."""
 
     def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+        """Point GITHUB_OUTPUT and GITHUB_STEP_SUMMARY at empty files under tmp_path."""
         self.output_file = tmp_path / "github_output"
         self.summary_file = tmp_path / "step_summary"
         self.output_file.touch()
@@ -80,9 +129,9 @@ class ActionRun:
         monkeypatch.setenv("GITHUB_OUTPUT", str(self.output_file))
         monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(self.summary_file))
 
-    def __call__(self, values: dict[str, str] | None = None, *, argv: list[str] | None = None, **kwargs: str) -> int:
-        merged = {**(values or {}), **{name.replace("_", "-"): value for name, value in kwargs.items()}}
-        for name, value in merged.items():
+    def __call__(self, values: dict[str, str] | None = None, *, argv: list[str] | None = None, **named: str) -> int:
+        """Set the inputs (by input name) and run main(); returns its exit code."""
+        for name, value in _by_name(values, named).items():
             self._monkeypatch.setenv(env_var_for(name), value)
         return main(argv or [])
 

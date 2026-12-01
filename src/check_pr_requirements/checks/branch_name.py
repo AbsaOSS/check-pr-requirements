@@ -15,42 +15,96 @@
 
 """Branch name check: the source branch matches a pattern and, optionally, carries a ticket."""
 
-from check_pr_requirements.checks.base import Check, code_span, missing_pr_data
-from check_pr_requirements.inputs import ActionInputs, normalize_boolean
-from check_pr_requirements.regex import compile_user_pattern
+import re
+from dataclasses import dataclass
+
+from check_pr_requirements import constants
+from check_pr_requirements.checks.contract import NO_FACTS, CheckDefinition, missing_pr_data
+from check_pr_requirements.configuration import InputSpec, InputValues
+from check_pr_requirements.models import Fact, Facts, Failure, Guidance, GuidanceText, PullRequest, Value
+
+INPUTS = (
+    InputSpec("branch-pattern", constants.DEFAULT_BRANCH_PATTERN),
+    InputSpec("branch-require-ticket", "false"),
+    InputSpec("branch-ticket-pattern", constants.DEFAULT_BRANCH_TICKET_PATTERN),
+)
 
 
-def evaluate(inputs: ActionInputs) -> str | None:
-    """Fail when the branch does not match branch-pattern or lacks a required ticket."""
-    branch = inputs.text("pr-branch")
-    if not branch:
-        return missing_pr_data("pr-branch")
-    pattern_text = inputs.text("branch-pattern")
-    ticket_pattern_text = inputs.text("branch-ticket-pattern")
-    pattern = compile_user_pattern("branch-pattern", pattern_text)
-    ticket_pattern = compile_user_pattern("branch-ticket-pattern", ticket_pattern_text)
-    require_ticket = inputs.boolean("branch-require-ticket")
+@dataclass(frozen=True)
+class BranchNameConfiguration:
+    """Validated branch name configuration."""
 
-    if not pattern.search(branch):
-        return f"branch name '{branch}' does not match pattern '{pattern_text}'"
-    if require_ticket and not ticket_pattern.search(branch):
-        return (
-            f"branch name '{branch}' must include a ticket after the prefix "
-            f"(expected pattern '{ticket_pattern_text}', e.g. feature/123-user-login)"
+    pattern: re.Pattern[str]
+    ticket_pattern: re.Pattern[str]
+    require_ticket: bool
+
+    @classmethod
+    def from_inputs(cls, values: InputValues) -> BranchNameConfiguration:
+        """Validate the branch name inputs; raises ConfigError when one is invalid."""
+        return cls(
+            pattern=values.pattern("branch-pattern"),
+            ticket_pattern=values.pattern("branch-ticket-pattern"),
+            require_ticket=values.boolean("branch-require-ticket"),
         )
-    return None
 
 
-def remediation(inputs: ActionInputs) -> list[str]:
-    """How to fix a failed branch name check."""
-    pattern = code_span(inputs.text("branch-pattern"), "-")
-    tips = [f"- **Branch Name** — the branch name must match {pattern}, e.g. `feature/add-login`."]
-    if normalize_boolean(inputs.text("branch-require-ticket")) == "true":
-        ticket_pattern = code_span(inputs.text("branch-ticket-pattern"), "-")
-        tips.append(
-            f"  - Must include a ticket after the prefix, matching {ticket_pattern}, e.g. `feature/123-add-login`."
+class BranchNameCheck:
+    """The branch matches branch-pattern and, when required, carries a ticket."""
+
+    def __init__(self, configuration: BranchNameConfiguration) -> None:
+        """Check branch names against a validated configuration."""
+        self.configuration = configuration
+
+    @classmethod
+    def from_inputs(cls, values: InputValues) -> BranchNameCheck:
+        """The check configured from its inputs; raises ConfigError when they are invalid."""
+        return cls(BranchNameConfiguration.from_inputs(values))
+
+    def required_facts(self, pull_request: PullRequest) -> frozenset[Fact]:
+        """The branch name check needs no external information."""
+        return NO_FACTS
+
+    def evaluate(self, pull_request: PullRequest, facts: Facts) -> Failure | None:
+        """Fail when the branch does not match branch-pattern or lacks a required ticket."""
+        branch = pull_request.branch
+        if not branch:
+            return missing_pr_data("pr-branch")
+        configuration = self.configuration
+        if not configuration.pattern.search(branch):
+            return Failure(f"branch name '{branch}' does not match pattern '{configuration.pattern.pattern}'")
+        if configuration.require_ticket and not configuration.ticket_pattern.search(branch):
+            return Failure(
+                f"branch name '{branch}' must include a ticket after the prefix "
+                f"(expected pattern '{configuration.ticket_pattern.pattern}', e.g. feature/123-user-login)"
+            )
+        return None
+
+    def guidance(self) -> Guidance:
+        """How to name the branch."""
+        configuration = self.configuration
+        details: tuple[GuidanceText, ...] = ()
+        if configuration.require_ticket:
+            details = (
+                (
+                    "Must include a ticket after the prefix, matching ",
+                    Value(configuration.ticket_pattern.pattern),
+                    ", e.g. ",
+                    Value("feature/123-add-login"),
+                    ".",
+                ),
+            )
+        return Guidance(
+            instruction=(
+                "the branch name must match ",
+                Value(configuration.pattern.pattern),
+                ", e.g. ",
+                Value("feature/add-login"),
+                ".",
+            ),
+            details=details,
         )
-    return tips
 
 
-CHECK = Check(check_id="branch-name", name="Branch Name", evaluate=evaluate, remediation=remediation)
+DEFINITION = CheckDefinition(
+    check_id="branch-name", name="Branch Name", inputs=INPUTS, configure=BranchNameCheck.from_inputs
+)

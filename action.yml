@@ -237,19 +237,22 @@ runs:
         enable-cache: "false"
         add-problem-matchers: "false"
 
-    # The command keeps the consumer's checkout out of reach: uv reads no project, config or .env file
-    # there, and python -P leaves the working directory off sys.path.
+    # Both Python steps keep the consumer's checkout out of reach. They run from the action's own
+    # directory; uv reads no project, config or .env file and only uses a Python it installed itself
+    # (never a .venv, VIRTUAL_ENV or CONDA_PREFIX interpreter, which env -u removes rather than empties);
+    # python -P leaves the working directory off sys.path.
     - name: Detect bypass
       id: bypass
       if: inputs.check-release-notes == 'true'
       shell: bash
+      working-directory: ${{ github.action_path }}
       env:
         PYTHONPATH: ${{ github.action_path }}/src
         INPUT_PR_AUTHOR: ${{ inputs.pr-author }}
         INPUT_SKIP_ACTORS: ${{ inputs.skip-actors }}
         INPUT_SKIP_LABELS: ${{ inputs.skip-labels }}
         INPUT_LABELS: ${{ inputs.labels }}
-      run: uv run --no-project --no-config --no-env-file --python 3.14 python -P -m check_pr_requirements detect-bypass
+      run: env -u VIRTUAL_ENV -u CONDA_PREFIX uv run --no-project --no-config --no-env-file --managed-python --python 3.14 python -P -m check_pr_requirements detect-bypass
 
     # Runs before the checks, which report its outcome in the shared summary
     - name: Check release notes
@@ -270,6 +273,7 @@ runs:
     - name: Run PR checks
       id: checks
       shell: bash
+      working-directory: ${{ github.action_path }}
       env:
         PYTHONPATH: ${{ github.action_path }}/src
         INPUT_PR_TITLE: ${{ inputs.pr-title }}
@@ -319,4 +323,4 @@ runs:
         INPUT_RELEASE_NOTES_TAG: ${{ inputs.release-notes-tag }}
         INPUT_RELEASE_NOTES_SKIP_LABELS: ${{ inputs.release-notes-skip-labels }}
         INPUT_RELEASE_NOTES_OUTCOME: ${{ steps.release-notes.outcome }}
-      run: uv run --no-project --no-config --no-env-file --python 3.14 python -P -m check_pr_requirements
+      run: env -u VIRTUAL_ENV -u CONDA_PREFIX uv run --no-project --no-config --no-env-file --managed-python --python 3.14 python -P -m check_pr_requirements

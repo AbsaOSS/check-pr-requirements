@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 from support import ActionRun
 
-from check_pr_requirements.github import client
+from check_pr_requirements.adapters import gh
 
 
 @pytest.fixture(autouse=True)
@@ -40,7 +40,7 @@ def no_real_subprocess(monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
         pytest.fail(f"unexpected real subprocess call: {args} {kwargs}")
 
-    monkeypatch.setattr(client.subprocess, "run", refuse)
+    monkeypatch.setattr(gh.subprocess, "run", refuse)
 
 
 @pytest.fixture

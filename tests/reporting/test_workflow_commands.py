@@ -13,95 +13,81 @@
 # limitations under the License.
 #
 
-"""Tests for the runner protocol helpers."""
-
-from pathlib import Path
+"""Tests for workflow command text: escaping, annotations and output entries."""
 
 import pytest
 from pytest_mock import MockerFixture
 from support import parse_outputs
 
-from check_pr_requirements.models import CheckResult, Outcome, RunReport
+from check_pr_requirements.models import CheckResult, RunReport, Status
 from check_pr_requirements.reporting.workflow_commands import (
-    WorkflowFiles,
     annotation_lines,
-    append_step_summary,
     escape_data,
     escape_property,
     format_outputs,
-    write_outputs,
 )
 
 
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [("100%", "100%25"), ("a\r\nb", "a%0D%0Ab"), ("::x::", "::x::"), ("%0A", "%250A")],
-)
-def test_escape_data(value: str, expected: str) -> None:
-    assert expected == escape_data(value)
+@pytest.mark.unit
+class TestEscaping:
+    """Escaping of workflow command messages and properties."""
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [("100%", "100%25"), ("a\r\nb", "a%0D%0Ab"), ("::x::", "::x::"), ("%0A", "%250A")],
+    )
+    def test_escape_data(self, value: str, expected: str) -> None:
+        assert expected == escape_data(value)
+
+    def test_escape_property_also_escapes_colon_and_comma(self) -> None:
+        assert "a%3A b%2C c%25%0A" == escape_property("a: b, c%\n")
 
 
-def test_escape_property_also_escapes_colon_and_comma() -> None:
-    assert "a%3A b%2C c%25%0A" == escape_property("a: b, c%\n")
+@pytest.mark.unit
+class TestAnnotations:
+    """One annotation per blocking or warning row."""
 
-
-def test_annotations_for_blocking_and_warned_rows_only() -> None:
-    report = RunReport(
-        (
-            CheckResult("Warn Checks", Outcome.CONFIG_ERROR, "config error: unknown"),
-            CheckResult("PR Title", Outcome.FAIL, "title 'bad 100%\n::x' fails", "title"),
-            CheckResult("PR Size", Outcome.WARN, "big", "pr-size"),
-            CheckResult("Label: one, two", Outcome.ERROR, "config error: x", "label"),
-            CheckResult("Branch Name", Outcome.PASS, check_id="branch-name"),
+    def test_annotations_for_blocking_and_warning_rows_only(self) -> None:
+        report = RunReport(
+            (
+                CheckResult("Warn Checks", Status.CONFIGURATION_ERROR, "config error: unknown"),
+                CheckResult("PR Title", Status.FAILED, "title 'bad 100%\n::x' fails", "title"),
+                CheckResult("PR Size", Status.FAILED, "big", "pr-size", warning_only=True),
+                CheckResult("Label: one, two", Status.CONFIGURATION_ERROR, "config error: x", "label"),
+                CheckResult("Target Branch", Status.EXECUTION_ERROR, "internal error: x", "target-branch"),
+                CheckResult("Branch Name", Status.PASSED, check_id="branch-name"),
+            )
         )
-    )
 
-    assert [
-        "::error title=Warn Checks::config error: unknown",
-        "::error title=PR Title::title 'bad 100%25%0A::x' fails",
-        "::warning title=PR Size::big",
-        "::error title=Label%3A one%2C two::config error: x",
-    ] == annotation_lines(report)
-
-
-def test_outputs_round_trip_multiline_values() -> None:
-    outputs = {"summary": "## Title\n\n| a | b |", "skip-reason": "", "result": "fail"}
-
-    assert outputs == parse_outputs(format_outputs(outputs))
+        assert [
+            "::error title=Warn Checks::config error: unknown",
+            "::error title=PR Title::title 'bad 100%25%0A::x' fails",
+            "::warning title=PR Size::big",
+            "::error title=Label%3A one%2C two::config error: x",
+            "::error title=Target Branch::internal error: x",
+        ] == annotation_lines(report)
 
 
-def test_output_entry_uses_a_random_delimiter() -> None:
-    lines = format_outputs({"result": "fail"}).split("\n")
+@pytest.mark.unit
+class TestOutputs:
+    """GITHUB_OUTPUT entries."""
 
-    assert lines[0].startswith("result<<ghadelimiter_")
-    assert ["fail", lines[0].removeprefix("result<<"), ""] == lines[1:]
+    def test_outputs_round_trip_multiline_values(self) -> None:
+        outputs = {"summary": "## Title\n\n| a | b |", "skip-reason": "", "result": "fail"}
 
+        assert outputs == parse_outputs(format_outputs(outputs))
 
-def test_delimiter_is_regenerated_when_the_value_contains_it(mocker: MockerFixture) -> None:
-    mocker.patch(
-        "check_pr_requirements.reporting.workflow_commands.uuid.uuid4", side_effect=["clash", "clash", "fresh"]
-    )
+    def test_output_entry_uses_a_random_delimiter(self) -> None:
+        lines = format_outputs({"result": "fail"}).split("\n")
 
-    assert "x<<ghadelimiter_fresh\nghadelimiter_clash\nghadelimiter_fresh\n" == format_outputs(
-        {"x": "ghadelimiter_clash"}
-    )
+        assert lines[0].startswith("result<<ghadelimiter_")
+        assert ["fail", lines[0].removeprefix("result<<"), ""] == lines[1:]
 
+    def test_delimiter_is_regenerated_when_the_value_contains_it(self, mocker: MockerFixture) -> None:
+        mocker.patch(
+            "check_pr_requirements.reporting.workflow_commands.uuid.uuid4", side_effect=["clash", "clash", "fresh"]
+        )
 
-def test_files_are_appended_with_lf_line_endings(tmp_path: Path) -> None:
-    files = WorkflowFiles(str(tmp_path / "out"), str(tmp_path / "summary"))
-
-    write_outputs(files, {"a": "1"})
-    write_outputs(files, {"b": "2"})
-    append_step_summary(files, "## Summary")
-
-    assert {"a": "1", "b": "2"} == parse_outputs((tmp_path / "out").read_text(encoding="utf-8"))
-    assert b"## Summary\n" == (tmp_path / "summary").read_bytes()
-
-
-def test_unset_files_are_skipped_silently() -> None:
-    files = WorkflowFiles.from_environ({})
-
-    write_outputs(files, {"a": "1"})
-    append_step_summary(files, "x")
-
-    assert WorkflowFiles("", "") == files
+        assert "x<<ghadelimiter_fresh\nghadelimiter_clash\nghadelimiter_fresh\n" == format_outputs(
+            {"x": "ghadelimiter_clash"}
+        )

@@ -17,29 +17,29 @@
 
 import secrets
 
-from check_pr_requirements.constants import STOP_COMMANDS_TOKEN_PREFIX
-from check_pr_requirements.models import CheckResult, Outcome, RunReport
+from check_pr_requirements.constants import STOP_COMMANDS_PREFIX
+from check_pr_requirements.models import CheckResult, RunReport, Status
 from check_pr_requirements.reporting.summary import result_line_extras
 
-_ICON = {
-    Outcome.PASS: "✅",
-    Outcome.FAIL: "❌",
-    Outcome.WARN: "🟡",
-    Outcome.ERROR: "⚠️",
-    Outcome.CONFIG_ERROR: "⚠️",
-}
+
+def _icon(result: CheckResult) -> str:
+    if result.status is Status.PASSED:
+        return "✅"
+    if result.status is Status.FAILED:
+        return "🟡" if result.warning_only else "❌"
+    return "⚠️"
 
 
 def _row(result: CheckResult) -> str:
-    if result.outcome is Outcome.PASS:
-        return f"  {_ICON[result.outcome]} {result.name}"
-    prefix = "fail: " if result.outcome in (Outcome.FAIL, Outcome.WARN) else ""
-    return f"  {_ICON[result.outcome]} {result.name}: {prefix}{result.message}"
+    if result.status is Status.PASSED:
+        return f"  {_icon(result)} {result.name}"
+    prefix = "fail: " if result.status is Status.FAILED else ""
+    return f"  {_icon(result)} {result.name}: {prefix}{result.message}"
 
 
-def render_report(report: RunReport, stop_token: str | None = None) -> str:
-    """The report, wrapped in ::stop-commands:: so PR-controlled text cannot issue workflow commands."""
-    token = stop_token or f"{STOP_COMMANDS_TOKEN_PREFIX}{secrets.token_hex(16)}"
+def render_report(report: RunReport, stop_token: str | None = None) -> list[str]:
+    """The report lines, wrapped in ::stop-commands:: so PR-controlled text cannot issue workflow commands."""
+    token = stop_token or f"{STOP_COMMANDS_PREFIX}{secrets.token_hex(16)}"
     lines = [
         f"::stop-commands::{token}",
         "",
@@ -47,9 +47,9 @@ def render_report(report: RunReport, stop_token: str | None = None) -> str:
     ]
     lines.extend(_row(result) for result in report.results)
     lines.append(f"::{token}::")
-    return "\n".join(lines)
+    return lines
 
 
-def render_bypass(reason: str) -> str:
-    """Log line of a bypassed run; the reason is already inert."""
-    return f"\nPR Requirements: skipped ({reason})"
+def render_bypass(reason: str) -> list[str]:
+    """Log lines of a bypassed run; the reason is already inert."""
+    return ["", f"PR Requirements: skipped ({reason})"]

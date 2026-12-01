@@ -15,17 +15,18 @@
 
 """Markdown summary shared by the job summary, the `summary` output and the PR comment."""
 
-from check_pr_requirements.models import Bypass, CheckResult, Outcome, RunReport
+from check_pr_requirements.models import Bypass, CheckResult, Guidance, GuidanceText, RunReport, Status, Value
 
 HEADING = "## PR Requirements Check"
+ISSUES_URL = "https://github.com/AbsaOSS/check-pr-requirements/issues"
 
-_STATUS = {
-    Outcome.PASS: "✅ Pass",
-    Outcome.FAIL: "❌ Fail",
-    Outcome.WARN: "🟡 Warning",
-    Outcome.ERROR: "⚠️ Error",
-    Outcome.CONFIG_ERROR: "⚠️ Error",
-}
+_CONFIGURATION_ERROR_TIP = (
+    "the action configuration in the workflow file is invalid; fix the input named in the details above."
+)
+_EXECUTION_ERROR_TIP = (
+    "the check could not run because of an error in the action, not in this PR or its configuration; "
+    f"the job log names the error type. Re-run the job, and report it at {ISSUES_URL} if it persists."
+)
 
 
 def inert(text: str) -> str:
@@ -33,8 +34,32 @@ def inert(text: str) -> str:
     return text.replace("\n", " ").replace("`", "")
 
 
+def code_span(value: str, fallback: str = "-") -> str:
+    """A value as an inert inline code span, or the fallback when nothing is left of it."""
+    return f"`{inert(value) or fallback}`"
+
+
+def _text(parts: GuidanceText) -> str:
+    return "".join(code_span(part.text, part.fallback) if isinstance(part, Value) else part for part in parts)
+
+
+def render_guidance(name: str, guidance: Guidance) -> list[str]:
+    """The "How to fix" bullet of one row: the instruction, then its details as sub-bullets."""
+    lines = [f"- **{name}** — {_text(guidance.instruction)}"]
+    lines.extend(f"  - {_text(detail)}" for detail in guidance.details)
+    return lines
+
+
+def _status(result: CheckResult) -> str:
+    if result.status is Status.PASSED:
+        return "✅ Pass"
+    if result.status is Status.FAILED:
+        return "🟡 Warning" if result.warning_only else "❌ Fail"
+    return "⚠️ Error"
+
+
 def _detail(result: CheckResult) -> str:
-    if result.outcome is Outcome.PASS:
+    if result.status is Status.PASSED:
         return "-"
     detail = inert(result.message).replace("|", "\\|")
     return f"`{detail}`" if detail else "-"
@@ -50,23 +75,27 @@ def result_line_extras(report: RunReport) -> str:
     return extras
 
 
+def _fix_for(result: CheckResult) -> list[str]:
+    if not result.is_blocking:
+        return []
+    if result.status is Status.EXECUTION_ERROR:
+        return render_guidance(result.name, Guidance((_EXECUTION_ERROR_TIP,)))
+    if result.guidance is not None:
+        return render_guidance(result.name, result.guidance)
+    return render_guidance(result.name, Guidance((_CONFIGURATION_ERROR_TIP,)))
+
+
 def _how_to_fix(report: RunReport) -> list[str]:
     lines = ["", "### How to fix", "", "The checks above must pass before this PR can merge.", ""]
     for result in report.results:
-        if result.outcome in (Outcome.FAIL, Outcome.CONFIG_ERROR):
-            lines.extend(result.remediation)
-        elif result.outcome is Outcome.ERROR:
-            lines.append(
-                f"- **{result.name}** — the action configuration in the workflow file is invalid; "
-                "fix the input named in the details above."
-            )
+        lines.extend(_fix_for(result))
     return lines
 
 
 def render_summary(report: RunReport) -> str:
     """The results table, the result line and, when the PR is blocked, the "How to fix" section."""
     lines = [HEADING, "", "| Check | Status | Details |", "|-------|--------|---------|"]
-    lines.extend(f"| {result.name} | {_STATUS[result.outcome]} | {_detail(result)} |" for result in report.results)
+    lines.extend(f"| {result.name} | {_status(result)} | {_detail(result)} |" for result in report.results)
     lines.append("")
     lines.append(f"**Result:** {report.pass_count}/{report.total_count} checks passed{result_line_extras(report)}")
     if report.blocking_count:

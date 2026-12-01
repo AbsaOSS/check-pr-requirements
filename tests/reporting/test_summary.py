@@ -15,77 +15,126 @@
 
 """Tests for the markdown summary."""
 
-from check_pr_requirements.models import Bypass, CheckResult, Outcome, RunReport
-from check_pr_requirements.reporting.summary import render_bypass_summary, render_summary, skip_reason
+import pytest
+
+from check_pr_requirements.models import Bypass, CheckResult, Guidance, RunReport, Status, Value
+from check_pr_requirements.reporting.summary import (
+    render_bypass_summary,
+    render_guidance,
+    render_summary,
+    skip_reason,
+)
 
 TABLE_HEADER = "## PR Requirements Check\n\n| Check | Status | Details |\n|-------|--------|---------|\n"
+HOW_TO_FIX = "\n### How to fix\n\nThe checks above must pass before this PR can merge.\n\n"
 
 
-def test_passing_run_has_no_how_to_fix() -> None:
-    report = RunReport((CheckResult("PR Title", Outcome.PASS, check_id="title"),))
+@pytest.mark.unit
+class TestRenderSummary:
+    """The results table, the result line and the "How to fix" section."""
 
-    assert TABLE_HEADER + "| PR Title | ✅ Pass | - |\n\n**Result:** 1/1 checks passed" == render_summary(report)
+    def test_passing_run_has_no_how_to_fix(self) -> None:
+        report = RunReport((CheckResult("PR Title", Status.PASSED, check_id="title"),))
 
+        assert TABLE_HEADER + "| PR Title | ✅ Pass | - |\n\n**Result:** 1/1 checks passed" == render_summary(report)
 
-def test_every_status_and_the_how_to_fix_section() -> None:
-    report = RunReport(
-        (
-            CheckResult(
-                "Warn Checks", Outcome.CONFIG_ERROR, "config error: unknown", remediation=("- **Warn Checks** — tip",)
-            ),
-            CheckResult("PR Title", Outcome.FAIL, "bad", "title", ("- **PR Title** — tip", "  - more")),
-            CheckResult("PR Size", Outcome.WARN, "big", "pr-size", ("- **PR Size** — never shown",)),
-            CheckResult("Label Presence", Outcome.ERROR, "config error: x", "label"),
-            CheckResult("Branch Name", Outcome.PASS, check_id="branch-name"),
+    def test_every_status_and_the_how_to_fix_section(self) -> None:
+        report = RunReport(
+            (
+                CheckResult(
+                    "Warn Checks",
+                    Status.CONFIGURATION_ERROR,
+                    "config error: unknown",
+                    guidance=Guidance(("tip",)),
+                ),
+                CheckResult("PR Title", Status.FAILED, "bad", "title", Guidance(("tip",), (("more",),))),
+                CheckResult("PR Size", Status.FAILED, "big", "pr-size", Guidance(("never shown",)), warning_only=True),
+                CheckResult("Label Presence", Status.CONFIGURATION_ERROR, "config error: x", "label"),
+                CheckResult("Branch Name", Status.PASSED, check_id="branch-name"),
+            )
         )
-    )
 
-    assert (
-        TABLE_HEADER + "| Warn Checks | ⚠️ Error | `config error: unknown` |\n"
-        "| PR Title | ❌ Fail | `bad` |\n"
-        "| PR Size | 🟡 Warning | `big` |\n"
-        "| Label Presence | ⚠️ Error | `config error: x` |\n"
-        "| Branch Name | ✅ Pass | - |\n"
-        "\n"
-        "**Result:** 1/4 checks passed, 1 with warnings, 1 configuration error(s)\n"
-        "\n"
-        "### How to fix\n"
-        "\n"
-        "The checks above must pass before this PR can merge.\n"
-        "\n"
-        "- **Warn Checks** — tip\n"
-        "- **PR Title** — tip\n"
-        "  - more\n"
-        "- **Label Presence** — the action configuration in the workflow file is invalid; "
-        "fix the input named in the details above."
-    ) == render_summary(report)
+        assert (
+            TABLE_HEADER + "| Warn Checks | ⚠️ Error | `config error: unknown` |\n"
+            "| PR Title | ❌ Fail | `bad` |\n"
+            "| PR Size | 🟡 Warning | `big` |\n"
+            "| Label Presence | ⚠️ Error | `config error: x` |\n"
+            "| Branch Name | ✅ Pass | - |\n"
+            "\n"
+            "**Result:** 1/4 checks passed, 1 with warnings, 1 configuration error(s)\n"
+            + HOW_TO_FIX
+            + "- **Warn Checks** — tip\n"
+            "- **PR Title** — tip\n"
+            "  - more\n"
+            "- **Label Presence** — the action configuration in the workflow file is invalid; "
+            "fix the input named in the details above."
+        ) == render_summary(report)
+
+    def test_execution_error_points_at_the_log_not_the_configuration(self) -> None:
+        report = RunReport(
+            (CheckResult("PR Title", Status.EXECUTION_ERROR, "internal error: the check raised KeyError", "title"),)
+        )
+
+        assert render_summary(report).endswith(
+            HOW_TO_FIX + "- **PR Title** — the check could not run because of an error in the action, not in this PR "
+            "or its configuration; the job log names the error type. Re-run the job, and report it at "
+            "https://github.com/AbsaOSS/check-pr-requirements/issues if it persists."
+        )
+
+    def test_execution_error_shows_as_an_error_row(self) -> None:
+        report = RunReport((CheckResult("PR Title", Status.EXECUTION_ERROR, "internal error: x", "title"),))
+
+        assert "| PR Title | ⚠️ Error | `internal error: x` |" in render_summary(report)
+
+    def test_warnings_only_mention_warnings_without_how_to_fix(self) -> None:
+        report = RunReport(
+            (
+                CheckResult("PR Title", Status.FAILED, "bad", "title", warning_only=True),
+                CheckResult("PR Size", Status.PASSED, check_id="pr-size"),
+            )
+        )
+
+        assert render_summary(report).endswith("**Result:** 1/2 checks passed, 1 with warnings")
+
+    def test_details_are_inert_code_spans(self) -> None:
+        report = RunReport((CheckResult("PR Title", Status.FAILED, "bad `title`\nwith |pipe|", "title"),))
+
+        assert "| PR Title | ❌ Fail | `bad title with \\|pipe\\|` |" in render_summary(report)
+
+    def test_empty_detail_is_a_dash(self) -> None:
+        report = RunReport((CheckResult("PR Title", Status.FAILED, "``", "title"),))
+
+        assert "| PR Title | ❌ Fail | - |" in render_summary(report)
 
 
-def test_warnings_only_mention_warnings_without_how_to_fix() -> None:
-    report = RunReport((CheckResult("PR Title", Outcome.WARN, "bad", "title"), CheckResult("PR Size", Outcome.PASS)))
+@pytest.mark.unit
+class TestRenderGuidance:
+    """Formatting of check guidance: bullets, bold names and code spans."""
 
-    summary = render_summary(report)
+    def test_instruction_and_details_become_bullets(self) -> None:
+        guidance = Guidance(("set ", Value("x"), "."), (("first",), ("second ", Value("y"))))
 
-    assert summary.endswith("**Result:** 1/2 checks passed, 1 with warnings")
+        assert ["- **Name** — set `x`.", "  - first", "  - second `y`"] == render_guidance("Name", guidance)
 
+    def test_values_are_inert_code_spans(self) -> None:
+        assert ["- **Name** — `ab c`"] == render_guidance("Name", Guidance((Value("a`b\nc"),)))
 
-def test_details_are_inert_code_spans() -> None:
-    report = RunReport((CheckResult("PR Title", Outcome.FAIL, "bad `title`\nwith |pipe|"),))
-
-    assert "| PR Title | ❌ Fail | `bad title with \\|pipe\\|` |" in render_summary(report)
-
-
-def test_empty_detail_is_a_dash() -> None:
-    report = RunReport((CheckResult("PR Title", Outcome.FAIL, "``"),))
-
-    assert "| PR Title | ❌ Fail | - |" in render_summary(report)
+    @pytest.mark.parametrize(("value", "expected"), [(Value(""), "`-`"), (Value("``", "main"), "`main`")])
+    def test_empty_value_shows_its_fallback(self, value: Value, expected: str) -> None:
+        assert [f"- **Name** — {expected}"] == render_guidance("Name", Guidance((value,)))
 
 
-def test_bypass_summary_and_reason_are_inert() -> None:
-    bypass = Bypass("label", "skip`me\nnow", "skip-labels")
+@pytest.mark.unit
+class TestBypassSummary:
+    """The summary and reason of a bypassed run."""
 
-    assert (
-        "## PR Requirements Check\n\nChecks skipped: label `skipme now` matched `skip-labels`."
-        == render_bypass_summary(bypass)
-    )
-    assert "label skipme now matched skip-labels" == skip_reason(bypass)
+    def test_bypass_summary_is_inert(self) -> None:
+        bypass = Bypass("label", "skip`me\nnow", "skip-labels")
+
+        assert (
+            "## PR Requirements Check\n\nChecks skipped: label `skipme now` matched `skip-labels`."
+            == render_bypass_summary(bypass)
+        )
+
+    def test_skip_reason_is_inert(self) -> None:
+        assert "label skipme now matched skip-labels" == skip_reason(Bypass("label", "skip`me\nnow", "skip-labels"))

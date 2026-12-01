@@ -18,31 +18,40 @@
 import re
 from dataclasses import dataclass
 
-from check_pr_requirements.checks.base import Check, code_span
+from check_pr_requirements import constants
+from check_pr_requirements.checks.contract import NO_FACTS, CheckDefinition
+from check_pr_requirements.configuration import InputSpec, InputValues, ListInput
 from check_pr_requirements.constants import POSIX_WHITESPACE
-from check_pr_requirements.inputs import ActionInputs, normalize_boolean
+from check_pr_requirements.models import Fact, Facts, Failure, Guidance, GuidanceText, PullRequest, Value
+
+INPUTS = (
+    InputSpec("description-min-length", constants.DEFAULT_DESCRIPTION_MIN_LENGTH),
+    InputSpec("description-required-sections"),
+    InputSpec("description-ignore-comments", "false"),
+    InputSpec("description-require-section-content", "false"),
+)
 
 _HEADING = re.compile(r"(#{1,6})[ \t\n\r\f\v]")
 
 
 @dataclass(frozen=True)
-class DescriptionRules:
+class DescriptionConfiguration:
     """Validated description configuration."""
 
     min_length: int
-    required_sections: tuple[str, ...]
+    required_sections: ListInput
     ignore_comments: bool
     require_section_content: bool
 
-
-def load_rules(inputs: ActionInputs) -> DescriptionRules:
-    """Validate the description configuration; raises ConfigError when an input is invalid."""
-    return DescriptionRules(
-        min_length=inputs.whole_number("description-min-length"),
-        required_sections=tuple(inputs.csv("description-required-sections")),
-        ignore_comments=inputs.boolean("description-ignore-comments"),
-        require_section_content=inputs.boolean("description-require-section-content"),
-    )
+    @classmethod
+    def from_inputs(cls, values: InputValues) -> DescriptionConfiguration:
+        """Validate the description inputs; raises ConfigError when one is invalid."""
+        return cls(
+            min_length=values.whole_number("description-min-length"),
+            required_sections=values.items("description-required-sections"),
+            ignore_comments=values.boolean("description-ignore-comments"),
+            require_section_content=values.boolean("description-require-section-content"),
+        )
 
 
 def strip_html_comments(text: str) -> str:
@@ -85,45 +94,73 @@ def section_has_content(body: str, heading: str) -> bool:
     return False
 
 
-def _sections_failure(body: str, rules: DescriptionRules) -> str | None:
-    missing = [section for section in rules.required_sections if section not in body]
-    if missing:
-        return f"PR description missing required sections: {' '.join(missing)}"
-    if not rules.require_section_content:
+class DescriptionCheck:
+    """The description is present, long enough and has the required sections."""
+
+    def __init__(self, configuration: DescriptionConfiguration) -> None:
+        """Check descriptions against a validated configuration."""
+        self.configuration = configuration
+
+    @classmethod
+    def from_inputs(cls, values: InputValues) -> DescriptionCheck:
+        """The check configured from its inputs; raises ConfigError when they are invalid."""
+        return cls(DescriptionConfiguration.from_inputs(values))
+
+    def required_facts(self, pull_request: PullRequest) -> frozenset[Fact]:
+        """The description check needs no external information."""
+        return NO_FACTS
+
+    def _sections_failure(self, body: str) -> Failure | None:
+        sections = self.configuration.required_sections.items
+        missing = [section for section in sections if section not in body]
+        if missing:
+            return Failure(f"PR description missing required sections: {' '.join(missing)}")
+        if not self.configuration.require_section_content:
+            return None
+        empty = [section for section in sections if not section_has_content(body, section)]
+        if empty:
+            return Failure(f"PR description sections without content: {' '.join(empty)}")
         return None
-    empty = [section for section in rules.required_sections if not section_has_content(body, section)]
-    if empty:
-        return f"PR description sections without content: {' '.join(empty)}"
-    return None
+
+    def evaluate(self, pull_request: PullRequest, facts: Facts) -> Failure | None:
+        """Fail when the description is empty, too short or lacks a required section."""
+        body = pull_request.body
+        if self.configuration.ignore_comments:
+            # Trailing newlines left behind by removed comments do not count as content.
+            body = strip_html_comments(body).rstrip("\n")
+        if not body:
+            return Failure("PR description is empty")
+        length = len(body.strip(POSIX_WHITESPACE))
+        if length < self.configuration.min_length:
+            return Failure(f"PR description too short ({length} chars, minimum {self.configuration.min_length})")
+        return self._sections_failure(body)
+
+    def guidance(self) -> Guidance:
+        """How to write an acceptable description."""
+        configuration = self.configuration
+        details: list[GuidanceText] = []
+        if configuration.required_sections.items:
+            details.append(("Required sections: ", Value(configuration.required_sections.text), "."))
+        if configuration.ignore_comments:
+            details.append(
+                ("Template comments (", Value("<!-- ... -->"), ") do not count; replace them with your own text.")
+            )
+        if configuration.require_section_content:
+            details.append(("Write some text under each required section heading.",))
+        return Guidance(
+            instruction=(
+                "write a description of at least ",
+                Value(str(configuration.min_length), "20"),
+                " characters.",
+            ),
+            details=tuple(details),
+        )
 
 
-def evaluate(inputs: ActionInputs) -> str | None:
-    """Fail when the description is empty, too short or lacks a required section."""
-    rules = load_rules(inputs)
-    body = inputs.text("pr-body")
-    if rules.ignore_comments:
-        # Trailing newlines left behind by removed comments do not count as content.
-        body = strip_html_comments(body).rstrip("\n")
-    if not body:
-        return "PR description is empty"
-    length = len(body.strip(POSIX_WHITESPACE))
-    if length < rules.min_length:
-        return f"PR description too short ({length} chars, minimum {rules.min_length})"
-    return _sections_failure(body, rules)
-
-
-def remediation(inputs: ActionInputs) -> list[str]:
-    """How to fix a failed description check."""
-    min_length = code_span(inputs.text("description-min-length"), "20")
-    tips = [f"- **PR Description** — write a description of at least {min_length} characters."]
-    sections = inputs.text("description-required-sections")
-    if sections:
-        tips.append(f"  - Required sections: {code_span(sections, '-')}.")
-    if normalize_boolean(inputs.text("description-ignore-comments")) == "true":
-        tips.append("  - Template comments (`<!-- ... -->`) do not count; replace them with your own text.")
-    if normalize_boolean(inputs.text("description-require-section-content")) == "true":
-        tips.append("  - Write some text under each required section heading.")
-    return tips
-
-
-CHECK = Check(check_id="description", name="PR Description", evaluate=evaluate, remediation=remediation)
+DEFINITION = CheckDefinition(
+    check_id="description",
+    name="PR Description",
+    inputs=INPUTS,
+    configure=DescriptionCheck.from_inputs,
+    enabled_by_default=True,
+)

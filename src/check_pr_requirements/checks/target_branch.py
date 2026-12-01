@@ -15,44 +15,102 @@
 
 """Target branch check: the PR targets an allowed branch or the head of the PR below it in a stack."""
 
+from dataclasses import dataclass
 from fnmatch import fnmatchcase
 
-from check_pr_requirements.checks.base import Check, code_span, missing_pr_data
-from check_pr_requirements.constants import DEFAULT_ALLOWED_TARGET_BRANCHES
-from check_pr_requirements.github.stacks import targets_open_pr_in_stack
-from check_pr_requirements.inputs import ActionInputs, split_csv
+from check_pr_requirements import constants
+from check_pr_requirements.checks.contract import NO_FACTS, CheckDefinition, missing_pr_data
+from check_pr_requirements.configuration import InputSpec, InputValues, ListInput, split_items
+from check_pr_requirements.models import Fact, Facts, Failure, Guidance, PullRequest, StackLookup, Value
+
+INPUTS = (
+    InputSpec("allowed-target-branches"),
+    InputSpec("allow-stacked-prs", constants.DEFAULT_ALLOW_STACKED_PRS),
+    InputSpec("repo-default-branch", action_input=False),
+)
+
+_STACK_UNAVAILABLE = " (the stack of this PR could not be looked up)"
 
 
-def allowed_target_branches(inputs: ActionInputs) -> str:
-    """The allowed list as configured: the explicit input, else the repository default branch, else main,master.
+@dataclass(frozen=True)
+class TargetBranchConfiguration:
+    """Validated target branch configuration."""
 
-    Trailing newlines (e.g. from a YAML block scalar) are dropped, so messages and tips stay on one line.
-    """
-    allowed = inputs.text("allowed-target-branches") or inputs.text("repo-default-branch")
-    return (allowed or DEFAULT_ALLOWED_TARGET_BRANCHES).rstrip("\n")
+    allowed: ListInput
+    allow_stacked_prs: bool
 
+    @classmethod
+    def from_inputs(cls, values: InputValues) -> TargetBranchConfiguration:
+        """The allowed list (explicit, else the repository default branch, else main,master) and the stack setting.
 
-def evaluate(inputs: ActionInputs) -> str | None:
-    """Fail unless the target matches an allowed glob (where * also matches /) or a stacked PR head."""
-    target = inputs.text("target-branch")
-    if not target:
-        return missing_pr_data("target-branch")
-    allow_stacked_prs = inputs.boolean("allow-stacked-prs")
-    allowed = allowed_target_branches(inputs)
-
-    if any(fnmatchcase(target, pattern) for pattern in split_csv(allowed)):
-        return None
-    if allow_stacked_prs and targets_open_pr_in_stack(
-        repository=inputs.text("repository"), pr_number=inputs.text("pr-number"), target_branch=target
-    ):
-        return None
-    return f"target branch '{target}' not in allowed list: {allowed}"
-
-
-def remediation(inputs: ActionInputs) -> list[str]:
-    """How to fix a failed target branch check."""
-    allowed = code_span(allowed_target_branches(inputs), "main, master")
-    return [f"- **Target Branch** — retarget the PR to an allowed branch: {allowed}."]
+        Raises:
+            ConfigError: allow-stacked-prs is not a boolean.
+        """
+        allowed_text = values.text("allowed-target-branches") or values.text("repo-default-branch")
+        allowed_text = allowed_text or constants.DEFAULT_ALLOWED_TARGET_BRANCHES
+        items = split_items(allowed_text)
+        # A multi-line list (e.g. a YAML block scalar) is shown on one line in messages and guidance.
+        display = ",".join(items) if "\n" in allowed_text else allowed_text
+        return cls(
+            allowed=ListInput(items=items, text=display),
+            allow_stacked_prs=values.boolean("allow-stacked-prs"),
+        )
 
 
-CHECK = Check(check_id="target-branch", name="Target Branch", evaluate=evaluate, remediation=remediation)
+def targets_open_pr_in_stack(stack: StackLookup, target_branch: str) -> bool:
+    """Whether another open PR in the stack has the target branch as its head."""
+    return any(
+        member.number != stack.pull_request_number and member.state == "open" and member.head_ref == target_branch
+        for member in stack.members
+    )
+
+
+class TargetBranchCheck:
+    """The PR targets an allowed branch (globs, where * also matches /) or a stacked PR head."""
+
+    def __init__(self, configuration: TargetBranchConfiguration) -> None:
+        """Check target branches against a validated configuration."""
+        self.configuration = configuration
+
+    @classmethod
+    def from_inputs(cls, values: InputValues) -> TargetBranchCheck:
+        """The check configured from its inputs; raises ConfigError when they are invalid."""
+        return cls(TargetBranchConfiguration.from_inputs(values))
+
+    def _is_allowed(self, target: str) -> bool:
+        return any(fnmatchcase(target, pattern) for pattern in self.configuration.allowed.items)
+
+    def required_facts(self, pull_request: PullRequest) -> frozenset[Fact]:
+        """The stack, only when the target is not allowed by the list and stacked PRs count."""
+        target = pull_request.target_branch
+        if not target or self._is_allowed(target) or not self.configuration.allow_stacked_prs:
+            return NO_FACTS
+        return frozenset({Fact.STACK})
+
+    def evaluate(self, pull_request: PullRequest, facts: Facts) -> Failure | None:
+        """Fail unless the target is allowed by the list or is the head of another open PR in the stack."""
+        target = pull_request.target_branch
+        if not target:
+            return missing_pr_data("target-branch")
+        if self._is_allowed(target):
+            return None
+        message = f"target branch '{target}' not in allowed list: {self.configuration.allowed.text}"
+        if not self.configuration.allow_stacked_prs:
+            return Failure(message)
+        stack = facts.stack
+        if stack is None or not stack.available:
+            return Failure(message + _STACK_UNAVAILABLE)
+        if targets_open_pr_in_stack(stack, target):
+            return None
+        return Failure(message)
+
+    def guidance(self) -> Guidance:
+        """Where to retarget the PR."""
+        return Guidance(
+            ("retarget the PR to an allowed branch: ", Value(self.configuration.allowed.text, "main, master"), ".")
+        )
+
+
+DEFINITION = CheckDefinition(
+    check_id="target-branch", name="Target Branch", inputs=INPUTS, configure=TargetBranchCheck.from_inputs
+)

@@ -70,7 +70,7 @@ PR data is read from the `pull_request` event by default, so these inputs are on
 | `files-changed` | `github.event.pull_request.changed_files` | Number of files changed |
 | `additions` | `github.event.pull_request.additions` | Lines added (used with `max-lines-changed`) |
 | `deletions` | `github.event.pull_request.deletions` | Lines deleted (used with `max-lines-changed`) |
-| `labels` | PR label names joined with `,` | Comma-separated list of PR labels |
+| `labels` | PR label names joined with `,` | PR labels, separated by commas or line breaks |
 | `github-token` | `github.token` | GitHub token (used by the release notes check, stacked PR detection and `comment-on-failure`) |
 
 A check whose PR data is empty fails with a message naming the missing input.
@@ -107,13 +107,25 @@ A check whose PR data is empty fails with a message naming the missing input.
 | `release-notes-skip-labels` | `no RN` | Labels that skip release notes check |
 | `release-notes-skip-placeholders` | `TBD` | Placeholders indicating missing notes |
 
-Boolean inputs accept `true`/`false` in any letter case. Invalid configuration (a non-boolean toggle, a non-numeric limit, an invalid regex, an unknown title format) is reported as `⚠️ Error` with the offending input named, and fails the job, so it is not mistaken for a problem with the PR. Every input of an enabled check is validated before the PR is evaluated, so a misconfigured option is reported even when the PR would not reach it; inputs of disabled checks are not validated.
+Boolean inputs accept `true`/`false` in any letter case. List inputs (`labels`, `title-formats`, `title-types`, `title-scopes`, `description-required-sections`, `required-labels`, `allowed-target-branches`, `skip-actors`, `skip-labels`, `warn-checks`) are split on commas and line breaks, so a YAML block scalar with one item per line works; surrounding whitespace and empty items are dropped, and a value made only of separators counts as an empty list.
 
-`title-pattern`, `branch-pattern` and `branch-ticket-pattern` are [Python regular expressions](https://docs.python.org/3/library/re.html#regular-expression-syntax), searched anywhere in the value (anchor with `^`/`$`). POSIX bracket classes such as `[[:alnum:]]` or `[[:digit:]]` are still accepted and match their ASCII equivalents. Whole numbers are read as decimal, so `010` means ten. A `labels` value made only of commas and spaces counts as no labels. A check that fails unexpectedly is reported as `⚠️ Error` for that check; the other checks still run.
+Invalid configuration (a non-boolean toggle, a non-numeric limit, an invalid regex, an unknown title format) is reported as `⚠️ Error` with the offending input named, and fails the job, so it is not mistaken for a problem with the PR. Every input of an enabled check is validated before the PR is evaluated, also when the PR data the check needs is empty, so a misconfigured option is reported even when the PR would not reach it; inputs of disabled checks are not validated. A check that fails because of an error in the action itself is also reported as `⚠️ Error`, with `internal error: ...` in the details and a "How to fix" entry that points at the job log and the issue tracker rather than the workflow file; the other checks still run. Neither kind of error is turned into a warning by `warn-checks`.
+
+`title-pattern`, `branch-pattern` and `branch-ticket-pattern` are [Python regular expressions](https://docs.python.org/3/library/re.html#regular-expression-syntax), searched anywhere in the value (anchor with `^`/`$`). POSIX bracket classes such as `[[:alnum:]]` are not part of Python's syntax and are rejected as invalid configuration, with the Python equivalent named in the message (e.g. `[a-zA-Z0-9]`, `[0-9]`, `\s`). Whole numbers are read as decimal, so `010` means ten.
+
+When `allow-stacked-prs` needs the stacks API and the lookup fails (no `gh`, no token, an API error or an unexpected response), the target branch failure ends with `(the stack of this PR could not be looked up)`, so it is not mistaken for a confirmed "not stacked".
 
 ### Runtime requirements
 
-The action is written in Python and sets itself up: it installs [uv](https://docs.astral.sh/uv/) with `astral-sh/setup-uv` and runs on Python 3.14 (uv uses a matching interpreter from the runner or downloads one). It works on Linux, macOS and Windows runners. It never reads the consumer's checkout as code or configuration. Stacked PR detection and `comment-on-failure` also need the `gh` CLI, which is preinstalled on GitHub-hosted runners.
+The action is written in Python and sets itself up: it installs [uv](https://docs.astral.sh/uv/) with `astral-sh/setup-uv` and runs on a uv-managed Python 3.14, which uv downloads when the runner has none. It works on Linux, macOS and Windows runners. It never takes code, configuration or an interpreter from the consumer's checkout: the Python steps run from the action's own directory, uv reads no project, config or `.env` file and ignores `VIRTUAL_ENV`, `CONDA_PREFIX` and any `.venv`, and the working directory is kept off the import path. Stacked PR detection and `comment-on-failure` also need the `gh` CLI, which is preinstalled on GitHub-hosted runners. It is looked up only in absolute `PATH` entries outside the workspace and the working directory (on Windows only `gh.exe`); when none is found, stacked targets are rejected with the "could not be looked up" note and the comment is skipped with a warning.
+
+### Migrating from v0.4
+
+- POSIX bracket classes in `title-pattern`, `branch-pattern` and `branch-ticket-pattern` (`[[:alnum:]]`, `[[:digit:]]`, ...) are now rejected as invalid configuration; replace them with the Python equivalent named in the error, e.g. `[a-zA-Z0-9]` for `[:alnum:]`.
+- List inputs are also split on line breaks. Previously only the first line of a multi-line value was used; now every line counts.
+- An enabled check reports invalid configuration even when its PR data is empty, and such an error is never downgraded by `warn-checks`.
+- A failed stacks lookup is reported with `(the stack of this PR could not be looked up)` instead of as a plain "not in allowed list".
+- Errors inside the action are reported as `internal error: ...` with their own "How to fix" entry instead of as invalid configuration.
 
 ## Outputs
 
@@ -145,10 +157,18 @@ concurrency:
 
 ## Adding a New Check
 
-1. Create `src/check_pr_requirements/checks/my_check.py` with an `evaluate(inputs)` function that returns `None` when the PR passes or the failure message otherwise, and raises `ConfigError` for invalid configuration (reported as an error even when listed in `warn-checks`); a `remediation(inputs)` function returning the "How to fix" lines; and `CHECK = Check(check_id="my-check", name="My Check", evaluate=evaluate, remediation=remediation)`. Read inputs only through the `ActionInputs` object passed in.
-2. Add `my_check.CHECK` to `REGISTRY` in `checks/__init__.py`; its position sets the summary row order.
-3. Add the inputs (the `check-my-check` toggle and any configuration) to `action.yml` with their `INPUT_*` mapping in the `Run PR checks` step, and to `INPUT_SPECS` in `inputs.py` with the same defaults (`tests/test_action_contract.py` checks they match).
-4. Create `tests/checks/test_my_check.py`.
+A check lives in one module and implements the `Check` protocol in `checks/contract.py`; `checks/label.py` is a small example.
+
+1. Create `src/check_pr_requirements/checks/my_check.py` with:
+   - `INPUTS`, the `InputSpec`s of its configuration inputs with their defaults;
+   - a frozen configuration dataclass whose `from_inputs(values)` parses those inputs and raises `ConfigError` for invalid values (reported as an error, never as a warning);
+   - a check class with `from_inputs(values)`, `required_facts(pull_request)` (usually `NO_FACTS`), `evaluate(pull_request, facts)` returning `None` or a `Failure`, and `guidance()` returning the "How to fix" text, with input values wrapped in `Value` so they are shown as inert code spans. Checks perform no I/O;
+   - `DEFINITION = CheckDefinition(check_id="my-check", name="My Check", inputs=INPUTS, configure=MyCheck.from_inputs)`.
+2. Add `my_check.DEFINITION` to `REGISTRY` in `checks/registry.py`; its position sets the summary row order.
+3. Add the `check-my-check` toggle and the configuration inputs to `action.yml`, with their `INPUT_*` mapping in the `Run PR checks` step and the same defaults (`tests/test_action_contract.py` checks they match).
+4. Create `tests/checks/test_my_check.py` and document the inputs in this README.
+
+The code is laid out as: `application.py` (the pipeline: read inputs, bypass, configure checks, gather facts, evaluate, apply `warn-checks`, publish), `configuration.py` (input parsing at the boundary), `models.py`, `errors.py`, `checks/` (contract, registry and one module per check), `adapters/` (`gh`, the stacks API, the PR comment, and the runner's files and log) and `reporting/` (the summary, the log report and workflow commands).
 
 ## Development
 
@@ -157,6 +177,7 @@ The project uses [uv](https://docs.astral.sh/uv/) and a Makefile (GNU Make, also
 ```sh
 make install   # uv sync: Python 3.14 and the development tools
 make qa        # ruff format check, ruff check, mypy and pytest with the coverage gate; run before pushing
+make audit     # check the locked dependencies for known vulnerabilities; queries OSV, so not part of qa
 make help      # all targets, e.g. format, coverage, actionlint (needs docker), clean
 ```
 

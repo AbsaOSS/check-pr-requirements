@@ -16,265 +16,261 @@
 """Tests for the PR description check."""
 
 import pytest
-from support import make_inputs
+from support import configure, reason
 
 from check_pr_requirements.checks import description
 from check_pr_requirements.errors import ConfigError
+from check_pr_requirements.models import Facts, PullRequest
+from check_pr_requirements.reporting.summary import render_guidance
 
 TEMPLATE = "## Overview\n<!-- Describe your change here please -->\n\n## Release Notes\n<!-- - Added X -->\n"
 LARGE_FILLER = "x" * 130_000
+FULLWIDTH_DIGIT_FIVE = chr(0xFF15)
 
 
-@pytest.mark.parametrize(
-    ("body", "min_length"),
-    [
-        ("This is a valid PR description with enough content.", ""),
-        ("Short but enough text here", "10"),
-        ("-" * 100, ""),
-        ("\n\n\nActual content here that is long enough\n\n", ""),
-        ("This has pipes | in | it and that is fine for description", ""),
-        ("x", "1"),
-        ("-n", "1"),
-        ("\n\n", "0"),
-        ("žluťoučký kůň úpěl ďábelské ódy", "31"),
-    ],
-)
-def test_long_enough_description_passes(body: str, min_length: str) -> None:
-    assert description.evaluate(make_inputs(pr_body=body, description_min_length=min_length)) is None
+def evaluate(body: str, **configuration: str) -> str | None:
+    """The failure reason of the description check for a body, or None when it passes."""
+    check = configure(description.DEFINITION, **configuration)
+    return reason(check.evaluate(PullRequest(body=body), Facts()))
 
 
-@pytest.mark.parametrize(
-    ("body", "min_length", "expected"),
-    [
-        ("", "", "PR description is empty"),
-        ("Too short", "", "PR description too short (9 chars, minimum 20)"),
-        ("abc", "10", "PR description too short (3 chars, minimum 10)"),
-        ("   ", "", "PR description too short (0 chars, minimum 20)"),
-        ("\n\n\n\n", "", "PR description too short (0 chars, minimum 20)"),
-        ("\n\n\nshort\n\n", "6", "PR description too short (5 chars, minimum 6)"),
-        ("žluťoučký kůň úpěl ďábelské ódy", "32", "PR description too short (31 chars, minimum 32)"),
-    ],
-)
-def test_empty_or_short_description_fails(body: str, min_length: str, expected: str) -> None:
-    assert expected == description.evaluate(make_inputs(pr_body=body, description_min_length=min_length))
+@pytest.mark.unit
+class TestDescriptionConfiguration:
+    """Validation of the description inputs."""
 
+    @pytest.mark.parametrize("min_length", ["abc", "-1", "1.5", " 5", FULLWIDTH_DIGIT_FIVE])
+    def test_invalid_min_length_is_a_config_error(self, min_length: str) -> None:
+        with pytest.raises(
+            ConfigError, match=f"^input 'description-min-length' must be a whole number, got '{min_length}'$"
+        ):
+            configure(description.DEFINITION, description_min_length=min_length)
 
-def test_inner_whitespace_counts_toward_length() -> None:
-    assert description.evaluate(make_inputs(pr_body="  a   b  ", description_min_length="5")) is None
-
-
-FULLWIDTH_DIGIT_FIVE = "\uff15"
-
-
-@pytest.mark.parametrize("min_length", ["abc", "-1", "1.5", " 5", FULLWIDTH_DIGIT_FIVE])
-def test_invalid_min_length_is_a_config_error(min_length: str) -> None:
-    inputs = make_inputs(pr_body="A valid description body here", description_min_length=min_length)
-
-    with pytest.raises(
-        ConfigError, match=f"^input 'description-min-length' must be a whole number, got '{min_length}'$"
-    ):
-        description.evaluate(inputs)
-
-
-def test_all_required_sections_present_passes() -> None:
-    inputs = make_inputs(
-        pr_body="## Overview\nSome change description here\n## Release Notes\n- Fixed a thing",
-        description_required_sections="## Overview,## Release Notes",
+    @pytest.mark.parametrize(
+        "values",
+        [
+            {"description-ignore-comments": "maybe"},
+            {"description-require-section-content": "maybe"},
+            {"description-require-section-content": "maybe", "description-required-sections": "## Missing"},
+        ],
     )
+    def test_invalid_boolean_is_a_config_error(self, values: dict[str, str]) -> None:
+        with pytest.raises(ConfigError, match="must be true or false, got 'maybe'"):
+            configure(description.DEFINITION, values)
 
-    assert description.evaluate(inputs) is None
+    def test_required_sections_may_be_listed_on_separate_lines(self) -> None:
+        expected = "PR description missing required sections: ## Release Notes"
+
+        assert expected == evaluate(
+            "## Overview\nlong enough body text", description_required_sections="## Overview\n## Release Notes\n"
+        )
 
 
-def test_missing_sections_are_listed() -> None:
-    inputs = make_inputs(
-        pr_body="Some change description, without any section at all",
-        description_required_sections="## Overview, ## Release Notes",
+@pytest.mark.unit
+class TestDescriptionLength:
+    """Presence and minimum length of the description."""
+
+    @pytest.mark.parametrize(
+        ("body", "min_length"),
+        [
+            ("This is a valid PR description with enough content.", ""),
+            ("Short but enough text here", "10"),
+            ("-" * 100, ""),
+            ("\n\n\nActual content here that is long enough\n\n", ""),
+            ("This has pipes | in | it and that is fine for description", ""),
+            ("x", "1"),
+            ("-n", "1"),
+            ("\n\n", "0"),
+            ("žluťoučký kůň úpěl ďábelské ódy", "31"),
+        ],
     )
+    def test_long_enough_description_passes(self, body: str, min_length: str) -> None:
+        assert evaluate(body, description_min_length=min_length) is None
 
-    assert "PR description missing required sections: ## Overview ## Release Notes" == description.evaluate(inputs)
-
-
-def test_untouched_template_passes_by_default() -> None:
-    inputs = make_inputs(pr_body=TEMPLATE, description_required_sections="## Overview,## Release Notes")
-
-    assert description.evaluate(inputs) is None
-
-
-def test_template_comments_count_toward_length_by_default() -> None:
-    assert description.evaluate(make_inputs(pr_body=TEMPLATE, description_min_length="40")) is None
-
-
-def test_ignored_comments_do_not_count_toward_length() -> None:
-    inputs = make_inputs(pr_body=TEMPLATE, description_min_length="40", description_ignore_comments="true")
-
-    assert "PR description too short (30 chars, minimum 40)" == description.evaluate(inputs)
-
-
-@pytest.mark.parametrize("body", ["<!-- only a comment -->\n\n", "<!-- a -->\n<!-- b -->"])
-def test_comment_only_body_is_empty_when_comments_are_ignored(body: str) -> None:
-    inputs = make_inputs(pr_body=body, description_ignore_comments="TRUE", description_min_length="0")
-
-    assert "PR description is empty" == description.evaluate(inputs)
-
-
-def test_unclosed_comment_hides_only_what_follows_it() -> None:
-    inputs = make_inputs(
-        pr_body="Real text before <!-- unclosed comment hides the rest",
-        description_ignore_comments="true",
-        description_min_length="10",
+    @pytest.mark.parametrize(
+        ("body", "min_length", "expected"),
+        [
+            ("", "", "PR description is empty"),
+            ("Too short", "", "PR description too short (9 chars, minimum 20)"),
+            ("abc", "10", "PR description too short (3 chars, minimum 10)"),
+            ("   ", "", "PR description too short (0 chars, minimum 20)"),
+            ("\n\n\n\n", "", "PR description too short (0 chars, minimum 20)"),
+            ("\n\n\nshort\n\n", "6", "PR description too short (5 chars, minimum 6)"),
+            ("žluťoučký kůň úpěl ďábelské ódy", "32", "PR description too short (31 chars, minimum 32)"),
+        ],
     )
+    def test_empty_or_short_description_fails(self, body: str, min_length: str, expected: str) -> None:
+        assert expected == evaluate(body, description_min_length=min_length)
 
-    assert description.evaluate(inputs) is None
+    def test_inner_whitespace_counts_toward_length(self) -> None:
+        assert evaluate("  a   b  ", description_min_length="5") is None
+
+    def test_template_comments_count_toward_length_by_default(self) -> None:
+        assert evaluate(TEMPLATE, description_min_length="40") is None
+
+    def test_ignored_comments_do_not_count_toward_length(self) -> None:
+        expected = "PR description too short (30 chars, minimum 40)"
+
+        assert expected == evaluate(TEMPLATE, description_min_length="40", description_ignore_comments="true")
+
+    @pytest.mark.parametrize("body", ["<!-- only a comment -->\n\n", "<!-- a -->\n<!-- b -->"])
+    def test_comment_only_body_is_empty_when_comments_are_ignored(self, body: str) -> None:
+        expected = "PR description is empty"
+
+        assert expected == evaluate(body, description_ignore_comments="TRUE", description_min_length="0")
+
+    def test_unclosed_comment_hides_only_what_follows_it(self) -> None:
+        body = "Real text before <!-- unclosed comment hides the rest"
+
+        assert evaluate(body, description_ignore_comments="true", description_min_length="10") is None
+
+    def test_unclosed_comment_hides_the_rest_of_the_body(self) -> None:
+        body = "Short <!-- the rest is hidden from the length check"
+
+        assert "PR description too short (5 chars, minimum 20)" == evaluate(body, description_ignore_comments="true")
 
 
-def test_unclosed_comment_hides_the_rest_of_the_body() -> None:
-    inputs = make_inputs(
-        pr_body="Short <!-- the rest is hidden from the length check", description_ignore_comments="true"
+@pytest.mark.unit
+class TestDescriptionSections:
+    """Presence of the required sections."""
+
+    def test_all_required_sections_present_passes(self) -> None:
+        body = "## Overview\nSome change description here\n## Release Notes\n- Fixed a thing"
+
+        assert evaluate(body, description_required_sections="## Overview,## Release Notes") is None
+
+    def test_missing_sections_are_listed(self) -> None:
+        body = "Some change description, without any section at all"
+        expected = "PR description missing required sections: ## Overview ## Release Notes"
+
+        assert expected == evaluate(body, description_required_sections="## Overview, ## Release Notes")
+
+    def test_untouched_template_passes_by_default(self) -> None:
+        assert evaluate(TEMPLATE, description_required_sections="## Overview,## Release Notes") is None
+
+    def test_heading_inside_a_comment_counts_as_present_by_default(self) -> None:
+        body = "<!-- ## Overview -->\nlong enough body text"
+
+        assert evaluate(body, description_required_sections="## Overview") is None
+
+    def test_heading_inside_a_comment_is_missing_when_comments_are_ignored(self) -> None:
+        body = "<!-- ## Overview -->\nlong enough body text"
+        expected = "PR description missing required sections: ## Overview"
+
+        assert expected == evaluate(
+            body, description_required_sections="## Overview", description_ignore_comments="true"
+        )
+
+    def test_large_body_with_required_section_near_the_top_passes(self) -> None:
+        assert evaluate("## Overview\n" + LARGE_FILLER, description_required_sections="## Overview") is None
+
+
+@pytest.mark.unit
+class TestDescriptionSectionContent:
+    """The rule that every required section has text under it."""
+
+    def test_empty_template_sections_are_reported(self) -> None:
+        expected = "PR description sections without content: ## Overview ## Release Notes"
+
+        assert expected == evaluate(
+            TEMPLATE,
+            description_required_sections="## Overview,## Release Notes",
+            description_require_section_content="true",
+        )
+
+    @pytest.mark.parametrize(
+        ("body", "sections"),
+        [
+            (
+                "## Overview\nAdds the login flow.\n\n## Release Notes\n### Added\n- Login\n",
+                "## Overview,## Release Notes",
+            ),
+            ("## Overview\r\nAdds the login flow for users.\r\n", "## Overview"),
+            ("## Overview, see below\n  ## OVERVIEW  \nAdds the login flow for users.", "## Overview"),
+            ("Overview\nsome text under it, long enough", "Overview"),
+        ],
     )
+    def test_filled_sections_pass_the_content_rule(self, body: str, sections: str) -> None:
+        assert (
+            evaluate(
+                body,
+                description_required_sections=sections,
+                description_require_section_content="true",
+                description_min_length="1",
+            )
+            is None
+        )
 
-    assert "PR description too short (5 chars, minimum 20)" == description.evaluate(inputs)
-
-
-def test_heading_inside_a_comment_counts_as_present_by_default() -> None:
-    inputs = make_inputs(
-        pr_body="<!-- ## Overview -->\nlong enough body text", description_required_sections="## Overview"
+    @pytest.mark.parametrize(
+        ("body", "sections", "expected_empty"),
+        [
+            ("See ## Release Notes below\n## Release Notes\n", "## Release Notes", "## Release Notes"),
+            ("### Release Notes\nSome text that is long enough\n", "## Release Notes", "## Release Notes"),
+            ("Overview\n# Next\ntext long enough here", "Overview", "Overview"),
+            ("## A\n<!-- hint -->\n## B\nmore text long enough", "## A,## B", "## A"),
+            ("## A\n\n   \n## B\nmore text long enough", "## A,## B", "## A"),
+            ("## A\n\n## A\ncontent under the second heading", "## A", "## A"),
+            ("# A\n## Sub\n# B\nmore text long enough", "# B,## Sub", "## Sub"),
+        ],
     )
+    def test_sections_without_content_are_reported(self, body: str, sections: str, expected_empty: str) -> None:
+        assert f"PR description sections without content: {expected_empty}" == evaluate(
+            body,
+            description_required_sections=sections,
+            description_require_section_content="true",
+            description_min_length="1",
+        )
 
-    assert description.evaluate(inputs) is None
+    def test_section_presence_stays_case_sensitive(self) -> None:
+        expected = "PR description missing required sections: ## Overview"
 
+        assert expected == evaluate(
+            "## overview\r\nAdds the login flow for users.\r\n",
+            description_required_sections="## Overview",
+            description_require_section_content="true",
+        )
 
-def test_heading_inside_a_comment_is_missing_when_comments_are_ignored() -> None:
-    inputs = make_inputs(
-        pr_body="<!-- ## Overview -->\nlong enough body text",
-        description_required_sections="## Overview",
-        description_ignore_comments="true",
-    )
+    def test_missing_sections_are_reported_before_empty_ones(self) -> None:
+        expected = "PR description missing required sections: ## C"
 
-    assert "PR description missing required sections: ## Overview" == description.evaluate(inputs)
+        assert expected == evaluate(
+            "## A\n## B is not here, but this is long enough",
+            description_required_sections="## A,## C",
+            description_require_section_content="true",
+        )
 
-
-def test_empty_template_sections_are_reported() -> None:
-    inputs = make_inputs(
-        pr_body=TEMPLATE,
-        description_required_sections="## Overview,## Release Notes",
-        description_require_section_content="true",
-    )
-
-    assert "PR description sections without content: ## Overview ## Release Notes" == description.evaluate(inputs)
-
-
-@pytest.mark.parametrize(
-    ("body", "sections"),
-    [
-        ("## Overview\nAdds the login flow.\n\n## Release Notes\n### Added\n- Login\n", "## Overview,## Release Notes"),
-        ("## Overview\r\nAdds the login flow for users.\r\n", "## Overview"),
-        ("## Overview, see below\n  ## OVERVIEW  \nAdds the login flow for users.", "## Overview"),
-        ("Overview\nsome text under it, long enough", "Overview"),
-    ],
-)
-def test_filled_sections_pass_the_content_rule(body: str, sections: str) -> None:
-    inputs = make_inputs(
-        pr_body=body,
-        description_required_sections=sections,
-        description_require_section_content="true",
-        description_min_length="1",
-    )
-
-    assert description.evaluate(inputs) is None
+    def test_deeper_sub_heading_counts_as_content(self) -> None:
+        assert (
+            evaluate(
+                "## Release Notes\n### Added\n## Next",
+                description_required_sections="## Release Notes",
+                description_require_section_content="true",
+                description_min_length="1",
+            )
+            is None
+        )
 
 
-@pytest.mark.parametrize(
-    ("body", "sections", "expected_empty"),
-    [
-        ("See ## Release Notes below\n## Release Notes\n", "## Release Notes", "## Release Notes"),
-        ("### Release Notes\nSome text that is long enough\n", "## Release Notes", "## Release Notes"),
-        ("Overview\n# Next\ntext long enough here", "Overview", "Overview"),
-        ("## A\n<!-- hint -->\n## B\nmore text long enough", "## A,## B", "## A"),
-        ("## A\n\n   \n## B\nmore text long enough", "## A,## B", "## A"),
-        ("## A\n\n## A\ncontent under the second heading", "## A", "## A"),
-        ("# A\n## Sub\n# B\nmore text long enough", "# B,## Sub", "## Sub"),
-    ],
-)
-def test_sections_without_content_are_reported(body: str, sections: str, expected_empty: str) -> None:
-    inputs = make_inputs(
-        pr_body=body,
-        description_required_sections=sections,
-        description_require_section_content="true",
-        description_min_length="1",
-    )
+@pytest.mark.unit
+class TestDescriptionGuidance:
+    """The "How to fix" guidance of the description check."""
 
-    assert f"PR description sections without content: {expected_empty}" == description.evaluate(inputs)
+    def test_guidance_reflects_configuration(self) -> None:
+        check = configure(
+            description.DEFINITION,
+            description_min_length="40",
+            description_required_sections="## Overview",
+            description_ignore_comments="true",
+            description_require_section_content="TRUE",
+        )
 
+        assert [
+            "- **PR Description** — write a description of at least `40` characters.",
+            "  - Required sections: `## Overview`.",
+            "  - Template comments (`<!-- ... -->`) do not count; replace them with your own text.",
+            "  - Write some text under each required section heading.",
+        ] == render_guidance("PR Description", check.guidance())
 
-def test_section_presence_stays_case_sensitive() -> None:
-    inputs = make_inputs(
-        pr_body="## overview\r\nAdds the login flow for users.\r\n",
-        description_required_sections="## Overview",
-        description_require_section_content="true",
-    )
+    def test_default_guidance(self) -> None:
+        expected = ["- **PR Description** — write a description of at least `20` characters."]
 
-    assert "PR description missing required sections: ## Overview" == description.evaluate(inputs)
-
-
-def test_missing_sections_are_reported_before_empty_ones() -> None:
-    inputs = make_inputs(
-        pr_body="## A\n## B is not here, but this is long enough",
-        description_required_sections="## A,## C",
-        description_require_section_content="true",
-    )
-
-    assert "PR description missing required sections: ## C" == description.evaluate(inputs)
-
-
-def test_deeper_sub_heading_counts_as_content() -> None:
-    inputs = make_inputs(
-        pr_body="## Release Notes\n### Added\n## Next",
-        description_required_sections="## Release Notes",
-        description_require_section_content="true",
-        description_min_length="1",
-    )
-
-    assert description.evaluate(inputs) is None
-
-
-def test_large_body_with_required_section_near_the_top_passes() -> None:
-    inputs = make_inputs(pr_body="## Overview\n" + LARGE_FILLER, description_required_sections="## Overview")
-
-    assert description.evaluate(inputs) is None
-
-
-@pytest.mark.parametrize(
-    "values",
-    [
-        {"description-ignore-comments": "maybe"},
-        {"description-require-section-content": "maybe"},
-        {"description-require-section-content": "maybe", "description-required-sections": "## Missing"},
-    ],
-)
-def test_invalid_boolean_is_a_config_error_even_when_the_check_would_pass(values: dict[str, str]) -> None:
-    inputs = make_inputs({"pr-body": "## Missing is not a heading, but long enough", **values})
-
-    with pytest.raises(ConfigError, match="must be true or false, got 'maybe'"):
-        description.evaluate(inputs)
-
-
-def test_remediation_reflects_configuration() -> None:
-    inputs = make_inputs(
-        description_min_length="40",
-        description_required_sections="## Overview",
-        description_ignore_comments="true",
-        description_require_section_content="TRUE",
-    )
-
-    assert [
-        "- **PR Description** — write a description of at least `40` characters.",
-        "  - Required sections: `## Overview`.",
-        "  - Template comments (`<!-- ... -->`) do not count; replace them with your own text.",
-        "  - Write some text under each required section heading.",
-    ] == description.remediation(inputs)
-
-
-def test_default_remediation() -> None:
-    expected = ["- **PR Description** — write a description of at least `20` characters."]
-
-    assert expected == description.remediation(make_inputs())
+        assert expected == render_guidance("PR Description", configure(description.DEFINITION).guidance())

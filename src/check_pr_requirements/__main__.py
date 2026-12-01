@@ -15,6 +15,6 @@
 
 """Entry point for `python -m check_pr_requirements`."""
 
-from check_pr_requirements.main import main
+from check_pr_requirements.application import main
 
 raise SystemExit(main())

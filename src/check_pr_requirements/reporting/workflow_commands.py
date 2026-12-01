@@ -13,27 +13,13 @@
 # limitations under the License.
 #
 
-"""Runner protocol: workflow command escaping, annotations, GITHUB_OUTPUT and GITHUB_STEP_SUMMARY."""
+"""Workflow command text: escaping, annotations and GITHUB_OUTPUT entries."""
 
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
 
 from check_pr_requirements.constants import OUTPUT_DELIMITER_PREFIX
-from check_pr_requirements.models import Outcome, RunReport
-
-
-@dataclass(frozen=True)
-class WorkflowFiles:
-    """Paths of the runner's file commands; empty when the variable is unset."""
-
-    output_path: str = ""
-    summary_path: str = ""
-
-    @classmethod
-    def from_environ(cls, environ: Mapping[str, str]) -> WorkflowFiles:
-        """Read GITHUB_OUTPUT and GITHUB_STEP_SUMMARY."""
-        return cls(environ.get("GITHUB_OUTPUT", ""), environ.get("GITHUB_STEP_SUMMARY", ""))
+from check_pr_requirements.models import RunReport
 
 
 def escape_data(value: str) -> str:
@@ -47,12 +33,12 @@ def escape_property(value: str) -> str:
 
 
 def annotation_lines(report: RunReport) -> list[str]:
-    """An ::error per blocking row and a ::warning per warned row."""
+    """An ::error per blocking row and a ::warning per warning row."""
     lines = []
     for result in report.results:
         if result.is_blocking:
             command = "error"
-        elif result.outcome is Outcome.WARN:
+        elif result.is_warning:
             command = "warning"
         else:
             continue
@@ -74,20 +60,3 @@ def format_outputs(outputs: Mapping[str, str]) -> str:
         delimiter = _delimiter_for(value)
         entries.append(f"{name}<<{delimiter}\n{value}\n{delimiter}\n")
     return "".join(entries)
-
-
-def _append(path: str, text: str) -> None:
-    if not path:
-        return
-    with open(path, "a", encoding="utf-8", newline="") as file:
-        file.write(text)
-
-
-def write_outputs(files: WorkflowFiles, outputs: Mapping[str, str]) -> None:
-    """Append step outputs to GITHUB_OUTPUT (skipped when it is unset)."""
-    _append(files.output_path, format_outputs(outputs))
-
-
-def append_step_summary(files: WorkflowFiles, markdown: str) -> None:
-    """Append markdown to the job summary (skipped when GITHUB_STEP_SUMMARY is unset)."""
-    _append(files.summary_path, f"{markdown}\n")

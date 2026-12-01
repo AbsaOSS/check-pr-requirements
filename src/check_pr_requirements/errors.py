@@ -20,8 +20,9 @@ class ConfigError(Exception):
     """The workflow configuration of the action is invalid; the message names the offending input."""
 
 
-# Errors the action turns into a reported failure instead of a crash. Broad on purpose: a bug in
-# one check must not hide the results of the others, and nothing may leave the job without outputs.
+# Errors turned into a reported failure instead of a crash, at the boundaries that isolate one check,
+# the PR comment and the whole run. Concrete families rather than Exception, so a KeyboardInterrupt
+# or SystemExit still ends the process.
 RECOVERABLE_ERRORS: tuple[type[Exception], ...] = (
     ArithmeticError,
     AssertionError,

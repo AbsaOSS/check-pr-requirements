@@ -41,12 +41,23 @@ select = [
     "SIM", # simplifications
     "PL",  # pylint rules
     "RUF", # ruff rules
+    "S",   # security (flake8-bandit)
+    "C90", # cyclomatic complexity (mccabe)
 ]
-# Tests are written as `assert expected == actual`, which SIM300 would reverse.
-ignore = ["SIM300"]
+ignore = [
+    # Tests are written as `assert expected == actual`, which SIM300 would reverse.
+    "SIM300",
+    # Flags every subprocess call; the only one runs gh by absolute path, with an argument list and no shell.
+    "S603",
+]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["D", "PLR2004"]
+# Test methods are named for the behavior they check instead of carrying docstrings; modules, classes
+# and helpers still need one. Tests assert with `assert` and compare against literal values.
+"tests/**" = ["D102", "PLR2004", "S101"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
@@ -67,7 +78,8 @@ check_untyped_defs = true
 [tool.pytest.ini_options]
 pythonpath = ["src", "tests"]
 testpaths = ["tests"]
-addopts = ["--import-mode=importlib"]
+addopts = ["--import-mode=importlib", "--strict-markers"]
+markers = ["unit: fast tests without I/O beyond temporary files"]
 
 [tool.coverage.run]
 source = ["src"]

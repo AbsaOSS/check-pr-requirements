@@ -8,7 +8,7 @@ export MSYS_NO_PATHCONV := 1
 
 ACTIONLINT_IMAGE := rhysd/actionlint:1.7.7
 
-.PHONY: help install format format-check lint typecheck test coverage qa actionlint clean
+.PHONY: help install format format-check lint typecheck test coverage qa audit actionlint clean
 
 help:
 	@echo Targets:
@@ -20,6 +20,7 @@ help:
 	@echo   test          Run pytest with the coverage gate
 	@echo   coverage      Write an HTML coverage report to htmlcov
 	@echo   qa            format-check, lint, typecheck and test: run before pushing
+	@echo   audit         Check the locked dependencies for known vulnerabilities, online only
 	@echo   actionlint    Lint the workflows in docker, as CI does
 	@echo   clean         Remove caches and coverage artifacts
 
@@ -44,7 +45,11 @@ test:
 coverage:
 	uv run pytest --cov --cov-report=html
 
+# audit stays out of qa because it queries the OSV service, and qa must also work offline
 qa: format-check lint typecheck test
+
+audit:
+	uv audit --frozen --preview-features audit-command
 
 actionlint:
 	docker run --rm -v "$(CURDIR):/repo" -w /repo $(ACTIONLINT_IMAGE) -color

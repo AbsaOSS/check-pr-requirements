@@ -15,44 +15,53 @@
 
 """Tests for the log report."""
 
-from check_pr_requirements.models import CheckResult, Outcome, RunReport
+import pytest
+
+from check_pr_requirements.models import CheckResult, RunReport, Status
 from check_pr_requirements.reporting.console import render_bypass, render_report
 
 
-def test_report_is_wrapped_in_stop_commands() -> None:
-    report = RunReport(
-        (
-            CheckResult("Warn Checks", Outcome.CONFIG_ERROR, "config error: unknown"),
-            CheckResult("PR Title", Outcome.FAIL, "bad\n::error::injected", "title"),
-            CheckResult("PR Size", Outcome.WARN, "big", "pr-size"),
-            CheckResult("Label Presence", Outcome.ERROR, "config error: x", "label"),
-            CheckResult("Branch Name", Outcome.PASS, check_id="branch-name"),
+@pytest.mark.unit
+class TestRenderReport:
+    """The report block of the job log."""
+
+    def test_report_is_wrapped_in_stop_commands(self) -> None:
+        report = RunReport(
+            (
+                CheckResult("Warn Checks", Status.CONFIGURATION_ERROR, "config error: unknown"),
+                CheckResult("PR Title", Status.FAILED, "bad\n::error::injected", "title"),
+                CheckResult("PR Size", Status.FAILED, "big", "pr-size", warning_only=True),
+                CheckResult("Label Presence", Status.CONFIGURATION_ERROR, "config error: x", "label"),
+                CheckResult("Target Branch", Status.EXECUTION_ERROR, "internal error: x", "target-branch"),
+                CheckResult("Branch Name", Status.PASSED, check_id="branch-name"),
+            )
         )
-    )
 
-    assert (
-        "::stop-commands::token\n"
-        "\n"
-        "PR Requirements: 1/4 passed, 1 with warnings, 1 configuration error(s)\n"
-        "  ⚠️ Warn Checks: config error: unknown\n"
-        "  ❌ PR Title: fail: bad\n"
-        "::error::injected\n"
-        "  🟡 PR Size: fail: big\n"
-        "  ⚠️ Label Presence: config error: x\n"
-        "  ✅ Branch Name\n"
-        "::token::"
-    ) == render_report(report, "token")
+        assert [
+            "::stop-commands::token",
+            "",
+            "PR Requirements: 1/5 passed, 1 with warnings, 1 configuration error(s)",
+            "  ⚠️ Warn Checks: config error: unknown",
+            "  ❌ PR Title: fail: bad\n::error::injected",
+            "  🟡 PR Size: fail: big",
+            "  ⚠️ Label Presence: config error: x",
+            "  ⚠️ Target Branch: internal error: x",
+            "  ✅ Branch Name",
+            "::token::",
+        ] == render_report(report, "token")
 
+    def test_default_token_is_prefixed(self) -> None:
+        assert render_report(RunReport())[0].startswith("::stop-commands::check-pr-requirements-")
 
-def test_default_token_is_random_and_prefixed() -> None:
-    first = render_report(RunReport(())).split("\n")[0]
-    second = render_report(RunReport(())).split("\n")[0]
-
-    assert first.startswith("::stop-commands::check-pr-requirements-")
-    assert first != second
+    def test_default_token_is_random(self) -> None:
+        assert render_report(RunReport())[0] != render_report(RunReport())[0]
 
 
-def test_bypass_line() -> None:
-    assert "\nPR Requirements: skipped (author bot matched skip-actors)" == render_bypass(
-        "author bot matched skip-actors"
-    )
+@pytest.mark.unit
+class TestRenderBypass:
+    """The log lines of a bypassed run."""
+
+    def test_bypass_line(self) -> None:
+        expected = ["", "PR Requirements: skipped (author bot matched skip-actors)"]
+
+        assert expected == render_bypass("author bot matched skip-actors")
