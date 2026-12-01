@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check PR requirements
-        uses: AbsaOSS/check-pr-requirements@v0.1.0
+        uses: AbsaOSS/check-pr-requirements@40a8970bea7014f119ec34a044082ac304999873 # v0.4.0
         with:
           check-title: "true"
           check-description: "true"
@@ -46,7 +46,7 @@ jobs:
 Only check what you need:
 
 ```yaml
-- uses: AbsaOSS/check-pr-requirements@v0.1.0
+- uses: AbsaOSS/check-pr-requirements@40a8970bea7014f119ec34a044082ac304999873 # v0.4.0
   with:
     check-title: "true"
     check-description: "false"
@@ -107,7 +107,13 @@ A check whose PR data is empty fails with a message naming the missing input.
 | `release-notes-skip-labels` | `no RN` | Labels that skip release notes check |
 | `release-notes-skip-placeholders` | `TBD` | Placeholders indicating missing notes |
 
-Boolean inputs accept `true`/`false` in any letter case. Invalid configuration (a non-boolean toggle, a non-numeric limit, an invalid regex, an unknown title format) is reported as `⚠️ Error` with the offending input named, and fails the job, so it is not mistaken for a problem with the PR.
+Boolean inputs accept `true`/`false` in any letter case. Invalid configuration (a non-boolean toggle, a non-numeric limit, an invalid regex, an unknown title format) is reported as `⚠️ Error` with the offending input named, and fails the job, so it is not mistaken for a problem with the PR. Every input of an enabled check is validated before the PR is evaluated, so a misconfigured option is reported even when the PR would not reach it; inputs of disabled checks are not validated.
+
+`title-pattern`, `branch-pattern` and `branch-ticket-pattern` are [Python regular expressions](https://docs.python.org/3/library/re.html#regular-expression-syntax), searched anywhere in the value (anchor with `^`/`$`). POSIX bracket classes such as `[[:alnum:]]` or `[[:digit:]]` are still accepted and match their ASCII equivalents. Whole numbers are read as decimal, so `010` means ten. A `labels` value made only of commas and spaces counts as no labels. A check that fails unexpectedly is reported as `⚠️ Error` for that check; the other checks still run.
+
+### Runtime requirements
+
+The action is written in Python and sets itself up: it installs [uv](https://docs.astral.sh/uv/) with `astral-sh/setup-uv` and runs on Python 3.14 (uv uses a matching interpreter from the runner or downloads one). It works on Linux, macOS and Windows runners. It never reads the consumer's checkout as code or configuration. Stacked PR detection and `comment-on-failure` also need the `gh` CLI, which is preinstalled on GitHub-hosted runners.
 
 ## Outputs
 
@@ -139,11 +145,22 @@ concurrency:
 
 ## Adding a New Check
 
-1. Create `checks/my_check.sh` — sources `lib.sh`, reads `INPUT_*` env vars, prints `pass`, `fail: reason` (exit 1) or, via `config_error`, `config error: reason` for invalid configuration (exit 2; reported as an error even when listed in `warn-checks`); exits 0 on pass
-2. Add entry to `REGISTRY` array and a "How to fix" tip to `remediation_for` in `check.sh`
-3. Add inputs to `action.yml` (toggle + config) and their env mapping in the composite step
-4. Put non-trivial config defaults in `checks/defaults.sh` (`tests/test_defaults.sh` checks they match `action.yml`)
-5. Create `tests/test_my_check.sh` — `tests/run_tests.sh` picks up every `tests/test_*.sh` automatically
+1. Create `src/check_pr_requirements/checks/my_check.py` with an `evaluate(inputs)` function that returns `None` when the PR passes or the failure message otherwise, and raises `ConfigError` for invalid configuration (reported as an error even when listed in `warn-checks`); a `remediation(inputs)` function returning the "How to fix" lines; and `CHECK = Check(check_id="my-check", name="My Check", evaluate=evaluate, remediation=remediation)`. Read inputs only through the `ActionInputs` object passed in.
+2. Add `my_check.CHECK` to `REGISTRY` in `checks/__init__.py`; its position sets the summary row order.
+3. Add the inputs (the `check-my-check` toggle and any configuration) to `action.yml` with their `INPUT_*` mapping in the `Run PR checks` step, and to `INPUT_SPECS` in `inputs.py` with the same defaults (`tests/test_action_contract.py` checks they match).
+4. Create `tests/checks/test_my_check.py`.
+
+## Development
+
+The project uses [uv](https://docs.astral.sh/uv/) and a Makefile (GNU Make, also on Windows):
+
+```sh
+make install   # uv sync: Python 3.14 and the development tools
+make qa        # black check, pylint, mypy and pytest with the coverage gate; run before pushing
+make help      # all targets, e.g. format, coverage, actionlint (needs docker), clean
+```
+
+The runtime uses the Python standard library only; `pyproject.toml` lists the development tools.
 
 ## Releasing
 

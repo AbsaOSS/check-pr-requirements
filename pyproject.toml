@@ -1,0 +1,73 @@
+[project]
+name = "check-pr-requirements"
+version = "1.0.0"
+description = "GitHub Action that validates pull request properties against configurable requirements"
+readme = "README.md"
+requires-python = ">=3.14"
+license = "Apache-2.0"
+authors = [{ name = "ABSA Group Limited" }]
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "black>=26.10.1",
+    "mypy>=2.4.1",
+    "pylint>=4.1.5",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "pytest-mock>=3.17.0",
+    "pyyaml>=6.0.4",
+    "types-pyyaml>=6.0.12.20261122",
+]
+
+[tool.uv]
+package = false
+
+[tool.black]
+line-length = 120
+target-version = ["py314"]
+
+[tool.pylint.main]
+py-version = "3.14"
+fail-under = 9.5
+ignore-paths = ["^tests[/\\\\].*$"]
+
+[tool.pylint.format]
+max-line-length = 120
+
+[tool.pylint.design]
+max-args = 10
+max-attributes = 7
+max-bool-expr = 5
+max-branches = 12
+max-locals = 15
+max-returns = 6
+max-statements = 50
+
+[tool.pylint.basic]
+argument-naming-style = "snake_case"
+attr-naming-style = "snake_case"
+class-naming-style = "PascalCase"
+const-naming-style = "UPPER_CASE"
+function-naming-style = "snake_case"
+method-naming-style = "snake_case"
+module-naming-style = "snake_case"
+variable-naming-style = "snake_case"
+
+[tool.mypy]
+python_version = "3.14"
+mypy_path = "src,tests"
+check_untyped_defs = true
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "tests"]
+testpaths = ["tests"]
+addopts = ["--import-mode=importlib"]
+
+[tool.coverage.run]
+source = ["src"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true

@@ -16,17 +16,26 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Run unit tests
-        run: bash tests/run_tests.sh
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Run unit tests with the coverage gate
+        run: uv run pytest --cov --cov-report=term-missing
 
   integration-test-pass:
     name: Integration - All Pass
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -68,11 +77,9 @@ jobs:
           check-issue-reference: "true"
           check-release-notes: "false"
 
-      - name: Verify failure
+      - name: Fail because the action was expected to fail but passed
         if: steps.check.outcome != 'failure'
-        run: |
-          echo "Expected action to fail but it passed"
-          exit 1
+        run: exit 1
 
   integration-test-minimal:
     name: Integration - Minimal Config
@@ -156,15 +163,9 @@ jobs:
           skip-actors: "dependabot[bot]"
           check-release-notes: "true"
 
-      - name: Verify bypass outputs
-        env:
-          SKIPPED: ${{ steps.check.outputs.skipped }}
-          RESULT: ${{ steps.check.outputs.result }}
-        run: |
-          if [[ "$SKIPPED" != "true" || "$RESULT" != "pass" ]]; then
-            echo "Expected skipped=true and result=pass, got skipped=$SKIPPED result=$RESULT"
-            exit 1
-          fi
+      - name: Fail because skipped=true and result=pass were expected
+        if: steps.check.outputs.skipped != 'true' || steps.check.outputs.result != 'pass'
+        run: exit 1
 
   integration-test-event-defaults:
     name: Integration - Event Defaults
@@ -187,15 +188,9 @@ jobs:
           check-pr-size: "true"
           max-files-changed: "0"
 
-      - name: Verify target branch passed and PR size failed on real data
-        env:
-          PASS_COUNT: ${{ steps.check.outputs.pass-count }}
-          FAIL_COUNT: ${{ steps.check.outputs.fail-count }}
-        run: |
-          if [[ "$PASS_COUNT" != "1" || "$FAIL_COUNT" != "1" ]]; then
-            echo "Expected 1 pass (target-branch) and 1 fail (pr-size), got pass=$PASS_COUNT fail=$FAIL_COUNT"
-            exit 1
-          fi
+      - name: Fail because 1 pass (target-branch) and 1 fail (pr-size) were expected on real data
+        if: steps.check.outputs.pass-count != '1' || steps.check.outputs.fail-count != '1'
+        run: exit 1
 
   integration-test-release-notes:
     name: Integration - Release Notes
@@ -228,12 +223,6 @@ jobs:
           release-notes-tag: "## Heading That Is Not In The PR Body"
           release-notes-skip-labels: ""
 
-      - name: Verify the release notes result is reflected in the action output
-        env:
-          PRESENT_RESULT: ${{ steps.present.outputs.result }}
-          MISSING_RESULT: ${{ steps.missing.outputs.result }}
-        run: |
-          if [[ "$PRESENT_RESULT" != "pass" || "$MISSING_RESULT" != "fail" ]]; then
-            echo "Expected present=pass and missing=fail, got present=$PRESENT_RESULT missing=$MISSING_RESULT"
-            exit 1
-          fi
+      - name: Fail because present=pass and missing=fail were expected
+        if: steps.present.outputs.result != 'pass' || steps.missing.outputs.result != 'fail'
+        run: exit 1
