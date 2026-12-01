@@ -78,7 +78,8 @@ def test_empty_title_names_the_missing_input() -> None:
 def test_failure_message_names_title_formats_and_reason() -> None:
     expected = (
         "title 'Feat: add login' does not match any allowed format: conventional "
-        "(conventional: type 'Feat' is not allowed (allowed: feat,fix,docs,style,refactor,perf,test,build,ci,chore,revert))"
+        "(conventional: type 'Feat' is not allowed "
+        "(allowed: feat,fix,docs,style,refactor,perf,test,build,ci,chore,revert))"
     )
 
     assert expected == title.evaluate(make_inputs(pr_title="Feat: add login"))

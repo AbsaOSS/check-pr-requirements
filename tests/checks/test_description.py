@@ -63,7 +63,10 @@ def test_inner_whitespace_counts_toward_length() -> None:
     assert description.evaluate(make_inputs(pr_body="  a   b  ", description_min_length="5")) is None
 
 
-@pytest.mark.parametrize("min_length", ["abc", "-1", "1.5", " 5", "５"])
+FULLWIDTH_DIGIT_FIVE = "\uff15"
+
+
+@pytest.mark.parametrize("min_length", ["abc", "-1", "1.5", " 5", FULLWIDTH_DIGIT_FIVE])
 def test_invalid_min_length_is_a_config_error(min_length: str) -> None:
     inputs = make_inputs(pr_body="A valid description body here", description_min_length=min_length)
 

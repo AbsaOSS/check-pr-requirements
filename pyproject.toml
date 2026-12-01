@@ -11,7 +11,6 @@ dependencies = []
 [dependency-groups]
 dev = [
     "mypy>=2.4.1",
-    "pylint>=4.1.5",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "pytest-mock>=3.17.0",
@@ -27,32 +26,38 @@ package = false
 line-length = 120
 target-version = "py314"
 
-[tool.pylint.main]
-py-version = "3.14"
-fail-under = 9.5
-ignore-paths = ["^tests[/\\\\].*$"]
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # import order
+    "N",   # naming
+    "D",   # docstrings
+    "UP",  # modern syntax
+    "B",   # likely bugs
+    "BLE", # blind except
+    "C4",  # comprehensions
+    "SIM", # simplifications
+    "PL",  # pylint rules
+    "RUF", # ruff rules
+]
+# Tests are written as `assert expected == actual`, which SIM300 would reverse.
+ignore = ["SIM300"]
 
-[tool.pylint.format]
-max-line-length = 120
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D", "PLR2004"]
 
-[tool.pylint.design]
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.pylint]
 max-args = 10
-max-attributes = 7
 max-bool-expr = 5
 max-branches = 12
 max-locals = 15
 max-returns = 6
 max-statements = 50
-
-[tool.pylint.basic]
-argument-naming-style = "snake_case"
-attr-naming-style = "snake_case"
-class-naming-style = "PascalCase"
-const-naming-style = "UPPER_CASE"
-function-naming-style = "snake_case"
-method-naming-style = "snake_case"
-module-naming-style = "snake_case"
-variable-naming-style = "snake_case"
 
 [tool.mypy]
 python_version = "3.14"

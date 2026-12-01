@@ -98,8 +98,10 @@ def conventional_mismatch(title: str, rules: TitleRules) -> str | None:
     return None
 
 
-def _matches_issue_number(title: str) -> bool:
-    return any(shape.match(title) for shape in _ISSUE_NUMBER_SHAPES)
+def _matches_pattern_format(title_format: str, title: str, rules: TitleRules) -> bool:
+    if title_format == "issue-number":
+        return any(shape.match(title) for shape in _ISSUE_NUMBER_SHAPES)
+    return bool(rules.custom_pattern and rules.custom_pattern.search(title))
 
 
 def evaluate(inputs: ActionInputs) -> str | None:
@@ -117,9 +119,7 @@ def evaluate(inputs: ActionInputs) -> str | None:
             conventional_reason = conventional_mismatch(title, rules)
             if conventional_reason is None:
                 return None
-        elif title_format == "issue-number" and _matches_issue_number(title):
-            return None
-        elif title_format == "custom" and rules.custom_pattern and rules.custom_pattern.search(title):
+        elif _matches_pattern_format(title_format, title, rules):
             return None
 
     message = f"title '{title}' does not match any allowed format: {' '.join(rules.formats)}"

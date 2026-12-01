@@ -156,7 +156,7 @@ The project uses [uv](https://docs.astral.sh/uv/) and a Makefile (GNU Make, also
 
 ```sh
 make install   # uv sync: Python 3.14 and the development tools
-make qa        # ruff format check, pylint, mypy and pytest with the coverage gate; run before pushing
+make qa        # ruff format check, ruff check, mypy and pytest with the coverage gate; run before pushing
 make help      # all targets, e.g. format, coverage, actionlint (needs docker), clean
 ```
 

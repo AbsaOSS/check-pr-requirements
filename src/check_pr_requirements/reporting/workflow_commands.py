@@ -31,7 +31,7 @@ class WorkflowFiles:
     summary_path: str = ""
 
     @classmethod
-    def from_environ(cls, environ: Mapping[str, str]) -> "WorkflowFiles":
+    def from_environ(cls, environ: Mapping[str, str]) -> WorkflowFiles:
         """Read GITHUB_OUTPUT and GITHUB_STEP_SUMMARY."""
         return cls(environ.get("GITHUB_OUTPUT", ""), environ.get("GITHUB_STEP_SUMMARY", ""))
 

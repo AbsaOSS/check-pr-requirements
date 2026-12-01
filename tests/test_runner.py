@@ -37,7 +37,7 @@ def test_default_checks_run_in_registry_order() -> None:
 
 
 def test_all_checks_enabled_appear_in_registry_order() -> None:
-    enabled = {name: "true" for name in ALL_CHECKS_DISABLED}
+    enabled = dict.fromkeys(ALL_CHECKS_DISABLED, "true")
 
     report = run_checks(make_inputs(enabled))
 

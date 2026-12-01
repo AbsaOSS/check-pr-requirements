@@ -129,7 +129,7 @@ def test_invalid_require_keyword_is_a_config_error_even_with_a_keyword_reference
     inputs = make_inputs(pr_body="Fixes #1", issue_reference_require_keyword="sure")
 
     with pytest.raises(
-        ConfigError, match="^input 'issue-reference-require-keyword' must be true or false, got 'sure'$"
+        ConfigError, match=r"^input 'issue-reference-require-keyword' must be true or false, got 'sure'$"
     ):
         issue_reference.evaluate(inputs)
 

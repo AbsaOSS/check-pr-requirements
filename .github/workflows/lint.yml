@@ -24,8 +24,8 @@ jobs:
       - name: Run Ruff format check
         run: uv run ruff format --check src tests
 
-  pylint:
-    name: Pylint
+  ruff-check:
+    name: Ruff Check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,8 +36,8 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
 
-      - name: Run Pylint
-        run: uv run pylint src/check_pr_requirements
+      - name: Run Ruff check
+        run: uv run ruff check src tests
 
   mypy:
     name: Mypy

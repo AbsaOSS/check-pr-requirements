@@ -15,7 +15,7 @@ help:
 	@echo   install       Sync the development environment with uv
 	@echo   format        Format the code with ruff
 	@echo   format-check  Check formatting without changing files
-	@echo   lint          Run pylint with the score gate
+	@echo   lint          Run ruff check
 	@echo   typecheck     Run mypy
 	@echo   test          Run pytest with the coverage gate
 	@echo   coverage      Write an HTML coverage report to htmlcov
@@ -33,7 +33,7 @@ format-check:
 	uv run ruff format --check src tests
 
 lint:
-	uv run pylint src/check_pr_requirements
+	uv run ruff check src tests
 
 typecheck:
 	uv run mypy src tests

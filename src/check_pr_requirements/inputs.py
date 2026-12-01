@@ -158,7 +158,7 @@ class ActionInputs:
     values: Mapping[str, str]
 
     @classmethod
-    def from_environ(cls, environ: Mapping[str, str]) -> "ActionInputs":
+    def from_environ(cls, environ: Mapping[str, str]) -> ActionInputs:
         """Read every known input from the environment; unset or empty means the default."""
         specs = INPUT_SPECS + CONTEXT_SPECS
         return cls(MappingProxyType({spec.name: _resolve(spec, environ) for spec in specs}))

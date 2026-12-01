@@ -77,7 +77,7 @@ def test_empty_target_names_the_missing_input() -> None:
 def test_invalid_allow_stacked_prs_is_a_config_error(target: str) -> None:
     inputs = make_inputs(target_branch=target, allowed_target_branches="main", allow_stacked_prs="maybe")
 
-    with pytest.raises(ConfigError, match="^input 'allow-stacked-prs' must be true or false, got 'maybe'$"):
+    with pytest.raises(ConfigError, match=r"^input 'allow-stacked-prs' must be true or false, got 'maybe'$"):
         target_branch.evaluate(inputs)
 
 
